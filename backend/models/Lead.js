@@ -1,0 +1,85 @@
+
+const mongoose = require("mongoose");
+
+const leadSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+    },
+
+    phone: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    company: {
+      type: String,
+      trim: true,
+    },
+
+    source: {
+      type: String,
+      default: "Website",
+    },
+
+    status: {
+      type: String,
+      enum: ["New", "Contacted", "Qualified", "Converted", "Lost"],
+      default: "New",
+    },
+
+    score: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 100,
+    },
+
+    notes: {
+      type: String,
+      default: "",
+    },
+    qualification: {
+      type: String,
+      enum: ["Cold", "Warm", "Hot"],
+      default: "Cold",
+    },
+    aiSummary: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    aiReasons: {
+      type: [String],
+      default: [],
+    },
+    aiProvider: {
+      type: String,
+      enum: ["heuristic", "kipps"],
+      default: "heuristic",
+    },
+    lastScoredAt: {
+      type: Date,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+leadSchema.index({ status: 1, createdAt: -1 });
+leadSchema.index({ source: 1, createdAt: -1 });
+leadSchema.index({ score: -1, createdAt: -1 });
+leadSchema.index({ name: "text", email: "text", phone: "text", company: "text" });
+
+module.exports =
+  mongoose.models.Lead || mongoose.model("Lead", leadSchema);
