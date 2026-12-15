@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: salespilot-api
+    runtime: node
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: TRUST_PROXY
+        value: "1"
+      - key: AI_PROVIDER
+        value: heuristic
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_API_URL
+        value: https://api.openai.com/v1/chat/completions
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: KIPPS_API_KEY
+        sync: false
+      - key: KIPPS_BASE_URL
+        value: https://api.kipps.ai
+      - key: KIPPS_SCORE_URL
+        sync: false
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_API_URL
+        sync: false
+      - key: WHATSAPP_API_TOKEN
+        sync: false

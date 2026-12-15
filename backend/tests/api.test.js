@@ -1,6 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-require("dotenv").config({ path: require("node:path").join(__dirname, "..", ".env") });
+const crypto = require("node:crypto");
+
+process.env.NODE_ENV = "test";
+process.env.RATE_LIMIT_ENABLED = "false";
+process.env.AI_PROVIDER = "heuristic";
+process.env.JWT_SECRET = "integration-test-secret-at-least-32-characters";
+process.env.API_KEY = "integration-test-api-key";
 
 const mongoose = require("mongoose");
 const connectDB = require("../config/db");
@@ -8,42 +14,55 @@ const app = require("../app");
 const Lead = require("../models/Lead");
 const Customer = require("../models/Customer");
 const Conversation = require("../models/Conversation");
+const User = require("../models/User");
 
 let server;
 let baseUrl;
-let dbAvailable = false;
+let authToken;
+let databaseConnected = false;
+const testCustomerPhones = ["+15550000002", "+15550000003"];
+const testLeadEmails = [
+  "lead@salespilot-test.invalid",
+  "intelligence@salespilot-test.invalid",
+  "browserlead@salespilot-test.invalid",
+  "e2elead@salespilot-test.invalid",
+];
+const testUserEmails = [
+  "integration@salespilot-test.invalid",
+  "browser-flow@salespilot-test.invalid",
+  "e2e@salespilot-test.invalid",
+];
+
+const clearTestFixtures = async () => {
+  const customers = await Customer.find({ phone: { $in: testCustomerPhones } }).select("_id");
+  await Conversation.deleteMany({
+    customer: { $in: customers.map((customer) => customer._id) },
+  });
+  await Promise.all([
+    Lead.deleteMany({ email: { $in: testLeadEmails } }),
+    Customer.deleteMany({ phone: { $in: testCustomerPhones } }),
+    User.deleteMany({ email: { $in: testUserEmails } }),
+  ]);
+};
 
 test.before(async () => {
-  process.env.NODE_ENV = "test";
-  process.env.RATE_LIMIT_ENABLED = "false";
-  process.env.AI_PROVIDER = "heuristic";
-  try {
-    await connectDB();
-    dbAvailable = mongoose.connection.readyState === 1;
-  } catch (error) {
-    dbAvailable = false;
+  if (!process.env.MONGO_URI) {
+    throw new Error("MONGO_URI must explicitly point to a dedicated test database");
   }
-
-  if (dbAvailable) {
-    await Promise.all([
-      Lead.deleteMany({ email: /@salespilot-test\.invalid$/ }),
-      Customer.deleteMany({ phone: { $regex: "^\\+1555" } }),
-    ]);
-    await Conversation.deleteMany({});
+  const databaseName = new URL(process.env.MONGO_URI).pathname.slice(1).split("/")[0];
+  if (!/(?:^|[_-])(test|testing|integration)(?:$|[_-])/i.test(databaseName)) {
+    throw new Error("Integration tests require a database name containing test or integration");
   }
+  await connectDB();
+  databaseConnected = true;
+  await clearTestFixtures();
   server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
 
 test.after(async () => {
-  if (dbAvailable) {
-    await Promise.all([
-      Lead.deleteMany({ email: /@salespilot-test\.invalid$/ }),
-      Customer.deleteMany({ phone: { $regex: "^\\+1555" } }),
-      Conversation.deleteMany({}),
-    ]);
-  }
+  if (databaseConnected) await clearTestFixtures();
   if (server) {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -55,6 +74,8 @@ const http = async (path, options = {}) => {
     ...options,
     headers: {
       "Content-Type": "application/json",
+      "x-api-key": process.env.API_KEY,
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
       ...(options.headers || {}),
     },
   });
@@ -62,12 +83,7 @@ const http = async (path, options = {}) => {
   return { status: response.status, body };
 };
 
-test("health, lead CRUD, scoring, qualification, search, and analytics work", async (t) => {
-  if (!dbAvailable) {
-    t.skip("MongoDB is unavailable in this environment");
-    return;
-  }
-
+test("health, lead CRUD, scoring, qualification, search, and analytics work", async () => {
   const root = await http("/");
   assert.equal(root.status, 200);
 
@@ -115,7 +131,11 @@ test("health, lead CRUD, scoring, qualification, search, and analytics work", as
 
   const analytics = await http("/api/analytics/dashboard");
   assert.equal(analytics.status, 200);
-  assert.equal(typeof analytics.body.data.totalLeads, "number");
+  assert.equal(analytics.body.data.totalLeads, 1);
+  assert.equal(analytics.body.data.qualifiedLeads, 1);
+  assert.equal(analytics.body.data.conversionRate, 0);
+  assert.equal(analytics.body.data.trends.length, 30);
+  assert.equal(analytics.body.data.trends.reduce((sum, day) => sum + day.count, 0), 1);
 
   const removed = await http(`/api/leads/${leadId}`, { method: "DELETE" });
   assert.equal(removed.status, 200);
@@ -134,38 +154,238 @@ test("validation and not-found responses are centralized", async () => {
   assert.equal(unknown.body.code, "NOT_FOUND");
 });
 
-test("WhatsApp webhook stores a customer and conversation", async (t) => {
-  if (!dbAvailable) {
-    t.skip("MongoDB is unavailable in this environment");
-    return;
+test("protected API fails closed without configured authentication", async () => {
+  const previousApiKey = process.env.API_KEY;
+  const previousJwtSecret = process.env.JWT_SECRET;
+  delete process.env.API_KEY;
+  delete process.env.JWT_SECRET;
+
+  try {
+    const unconfigured = await http("/api/leads", {
+      headers: { "x-api-key": "" },
+    });
+    assert.equal(unconfigured.status, 503);
+    assert.equal(unconfigured.body.code, "INTEGRATION_NOT_CONFIGURED");
+
+    process.env.JWT_SECRET = "integration-test-secret-at-least-32-characters";
+    const anonymous = await http("/api/leads", {
+      headers: { "x-api-key": "", Authorization: "" },
+    });
+    assert.equal(anonymous.status, 401);
+    assert.equal(anonymous.body.code, "UNAUTHORIZED");
+  } finally {
+    if (previousApiKey === undefined) delete process.env.API_KEY;
+    else process.env.API_KEY = previousApiKey;
+    if (previousJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousJwtSecret;
   }
-  const webhook = await http("/api/whatsapp/webhook", {
-    method: "POST",
-    body: JSON.stringify({
-      object: "whatsapp_business_account",
-      entry: [
-        {
-          changes: [
-            {
-              value: {
-                contacts: [{ profile: { name: "Test Customer" } }],
-                messages: [
-                  {
-                    id: "salespilot-test-message",
-                    from: "+15550000002",
-                    text: { body: "I want a demo" },
-                  },
-                ],
-              },
+});
+
+test("WhatsApp webhook stores a customer and conversation", async () => {
+  const webhookPayload = {
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            value: {
+              contacts: [{ profile: { name: "Test Customer" } }],
+              messages: [
+                {
+                  id: "salespilot-test-message",
+                  from: "+15550000002",
+                  text: { body: "I want a demo" },
+                },
+              ],
             },
-          ],
-        },
-      ],
-    }),
-  });
+          },
+        ],
+      },
+    ],
+  };
+  const rawPayload = JSON.stringify(webhookPayload);
+  const previousAppSecret = process.env.WHATSAPP_APP_SECRET;
+  process.env.WHATSAPP_APP_SECRET = "integration-webhook-secret";
+  let webhook;
+  try {
+    const invalidSignature = await http("/api/whatsapp/webhook", {
+      method: "POST",
+      body: rawPayload,
+      headers: { "x-hub-signature-256": `sha256=${"0".repeat(64)}` },
+    });
+    assert.equal(invalidSignature.status, 403);
+
+    const signature = `sha256=${crypto
+      .createHmac("sha256", process.env.WHATSAPP_APP_SECRET)
+      .update(rawPayload)
+      .digest("hex")}`;
+    webhook = await http("/api/whatsapp/webhook", {
+      method: "POST",
+      body: rawPayload,
+      headers: { "x-hub-signature-256": signature },
+    });
+  } finally {
+    if (previousAppSecret === undefined) delete process.env.WHATSAPP_APP_SECRET;
+    else process.env.WHATSAPP_APP_SECRET = previousAppSecret;
+  }
   assert.equal(webhook.status, 200);
 
   const conversations = await http("/api/whatsapp/conversations");
   assert.equal(conversations.status, 200);
   assert.equal(conversations.body.data.length >= 1, true);
+
+  const conversationId = webhook.body.data.conversationId;
+  const conversation = await http(`/api/whatsapp/conversations/${conversationId}`);
+  assert.equal(conversation.status, 200);
+  assert.equal(conversation.body.data.messages[0].text, "I want a demo");
+
+  const missingConversation = await http("/api/whatsapp/send", {
+    method: "POST",
+    body: JSON.stringify({
+      to: "+15550000002",
+      text: "Test message",
+      conversationId: "000000000000000000000000",
+    }),
+  });
+  assert.equal(missingConversation.status, 404);
+  assert.equal(missingConversation.body.code, "CONVERSATION_NOT_FOUND");
+
+  const updatedConversation = await http(`/api/whatsapp/conversations/${conversationId}`, {
+    method: "PUT",
+    body: JSON.stringify({ status: "pending" }),
+  });
+  assert.equal(updatedConversation.status, 200);
+  assert.equal(updatedConversation.body.data.status, "pending");
+
+  const oldWhatsAppUrl = process.env.WHATSAPP_API_URL;
+  delete process.env.WHATSAPP_API_URL;
+  try {
+    const notConfigured = await http("/api/whatsapp/send", {
+      method: "POST",
+      body: JSON.stringify({
+        to: "+15550000002",
+        text: "Test message",
+        conversationId,
+      }),
+    });
+    assert.equal(notConfigured.status, 503);
+    assert.equal(notConfigured.body.code, "INTEGRATION_NOT_CONFIGURED");
+  } finally {
+    if (oldWhatsAppUrl === undefined) delete process.env.WHATSAPP_API_URL;
+    else process.env.WHATSAPP_API_URL = oldWhatsAppUrl;
+  }
+
+  const duplicate = await http("/api/whatsapp/webhook", {
+    method: "POST",
+    body: JSON.stringify({
+      entry: [{
+        changes: [{
+          value: {
+            contacts: [{ profile: { name: "Test Customer" } }],
+            messages: [{
+              id: "salespilot-test-message",
+              from: "+15550000002",
+              text: { body: "I want a demo" },
+            }],
+          },
+        }],
+      }],
+    }),
+  });
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.body.data.duplicate, true);
+
+  const status = await http("/api/whatsapp/webhook", {
+    method: "POST",
+    body: JSON.stringify({
+      entry: [{
+        changes: [{
+          value: {
+            statuses: [{ id: "salespilot-test-message", status: "delivered" }],
+          },
+        }],
+      }],
+    }),
+  });
+  assert.equal(status.status, 200);
+  assert.equal(status.body.data.status, "delivered");
+});
+
+test("authentication, protected customer CRUD, and lead intelligence work", async () => {
+  const registered = await http("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Integration Admin",
+      email: "integration@salespilot-test.invalid",
+      password: "integration-password",
+    }),
+  });
+  assert.equal(registered.status, 201);
+  const loggedIn = await http("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({
+      email: "integration@salespilot-test.invalid",
+      password: "integration-password",
+    }),
+  });
+  assert.equal(loggedIn.status, 200);
+  authToken = loggedIn.body.data.token;
+
+  const me = await http("/api/auth/me");
+  assert.equal(me.status, 200);
+  assert.equal(me.body.data.email, "integration@salespilot-test.invalid");
+
+  const created = await http("/api/customers", {
+    method: "POST",
+    body: JSON.stringify({ name: "Customer One", phone: "+15550000003" }),
+  });
+  assert.equal(created.status, 201);
+
+  const listed = await http("/api/customers?search=Customer");
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.data.length >= 1, true);
+
+  const customerId = created.body.data._id;
+  const updated = await http(`/api/customers/${customerId}`, {
+    method: "PUT",
+    body: JSON.stringify({ name: "Customer Updated" }),
+  });
+  assert.equal(updated.status, 200);
+  const removed = await http(`/api/customers/${customerId}`, { method: "DELETE" });
+  assert.equal(removed.status, 200);
+
+  const lead = await http("/api/leads", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Intelligence Lead",
+      phone: "+15550000004",
+      email: "intelligence@salespilot-test.invalid",
+      company: "Intelligence Company",
+      source: "Referral",
+      notes: "Ready for a discovery call with a confirmed budget",
+    }),
+  });
+  assert.equal(lead.status, 201);
+
+  const intelligence = await http(`/api/leads/${lead.body.data._id}/intelligence`);
+  assert.equal(intelligence.status, 200);
+  assert.equal(intelligence.body.data.provider, "heuristic");
+  assert.equal(intelligence.body.data.recommendedActions, undefined);
+  const persistedLead = await Lead.findById(lead.body.data._id);
+  assert.equal(persistedLead.aiProvider, "heuristic");
+  assert.ok(persistedLead.lastScoredAt);
+
+  const previousOpenAiKey = process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  try {
+    const missingCredentials = await http(`/api/leads/${lead.body.data._id}/score`, {
+      method: "POST",
+      body: JSON.stringify({ provider: "openai" }),
+    });
+    assert.equal(missingCredentials.status, 503);
+    assert.equal(missingCredentials.body.code, "INTEGRATION_NOT_CONFIGURED");
+  } finally {
+    if (previousOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousOpenAiKey;
+  }
 });

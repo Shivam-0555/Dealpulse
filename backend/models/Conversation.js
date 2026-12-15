@@ -25,6 +25,11 @@ const conversationSchema = new mongoose.Schema(
     channel: { type: String, default: "whatsapp", trim: true },
     provider: { type: String, default: "generic", trim: true },
     providerConversationId: { type: String, trim: true, default: "" },
+    status: {
+      type: String,
+      enum: ["active", "closed", "pending"],
+      default: "active",
+    },
     messages: { type: [messageSchema], default: [] },
   },
   { timestamps: true }

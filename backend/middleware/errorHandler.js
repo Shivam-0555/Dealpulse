@@ -30,7 +30,7 @@ const errorHandler = (error, req, res, next) => {
   if (error instanceof mongoose.Error.ValidationError) {
     statusCode = 400;
     code = "VALIDATION_ERROR";
-    message = "Invalid lead data";
+    message = "Invalid data";
     details = Object.values(error.errors).map((item) => ({
       field: item.path,
       message: item.message,
@@ -53,7 +53,16 @@ const errorHandler = (error, req, res, next) => {
   }
 
   if (process.env.NODE_ENV !== "test") {
-    console.error(error);
+    console.error("Request failed", {
+      name: error.name,
+      code,
+      statusCode,
+    });
+  }
+
+  if (statusCode >= 500 && !(error instanceof AppError) && !error.response) {
+    message = "Internal server error";
+    details = undefined;
   }
 
   res.status(statusCode).json({

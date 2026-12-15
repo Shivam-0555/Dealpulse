@@ -48,6 +48,11 @@ const leadSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    assignedTo: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     qualification: {
       type: String,
       enum: ["Cold", "Warm", "Hot"],
@@ -64,7 +69,7 @@ const leadSchema = new mongoose.Schema(
     },
     aiProvider: {
       type: String,
-      enum: ["heuristic", "kipps"],
+      enum: ["heuristic", "kipps", "openai"],
       default: "heuristic",
     },
     lastScoredAt: {

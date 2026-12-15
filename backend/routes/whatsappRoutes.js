@@ -1,5 +1,6 @@
 const express = require("express");
 const axios = require("axios");
+const crypto = require("crypto");
 const router = express.Router();
 const Customer = require("../models/Customer");
 const Conversation = require("../models/Conversation");
@@ -23,11 +24,46 @@ router.get("/webhook", (req, res) => {
 });
 
 router.post("/webhook", async (req, res) => {
+  const appSecret = process.env.WHATSAPP_APP_SECRET;
+  if (appSecret) {
+    const signature = req.get("x-hub-signature-256");
+    const digest = `sha256=${crypto
+      .createHmac("sha256", appSecret)
+      .update(req.rawBody || JSON.stringify(req.body))
+      .digest("hex")}`;
+    if (
+      !signature ||
+      signature.length !== digest.length ||
+      !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(digest))
+    ) {
+      throw new AppError("Invalid webhook signature", 403, "FORBIDDEN");
+    }
+  }
   const body = req.body || {};
   const entry = body.entry?.[0];
   const change = entry?.changes?.[0]?.value;
   const message = change?.messages?.[0];
   const contact = change?.contacts?.[0];
+  const statusUpdate = change?.statuses?.[0];
+  if (statusUpdate?.id) {
+    const conversation = await Conversation.findOne({
+      "messages.externalId": statusUpdate.id,
+    });
+    if (conversation) {
+      const messageRecord = conversation.messages.find(
+        (item) => item.externalId === statusUpdate.id
+      );
+      if (messageRecord) {
+        messageRecord.status = statusUpdate.status || "unknown";
+        await conversation.save();
+      }
+    }
+    return res.status(200).json({
+      success: true,
+      message: "WhatsApp delivery status processed",
+      data: { status: statusUpdate.status || "unknown" },
+    });
+  }
 
   const phone =
     message?.from ||
@@ -58,7 +94,7 @@ router.post("/webhook", async (req, res) => {
         phone: String(phone),
       },
     },
-    { new: true, upsert: true, runValidators: true }
+    { returnDocument: "after", upsert: true, runValidators: true }
   );
 
   let conversation = await Conversation.findOne({ customer: customer._id });
@@ -69,8 +105,17 @@ router.post("/webhook", async (req, res) => {
     });
   }
 
+  const externalId = message?.id || body.messageId || "";
+  if (externalId && conversation.messages.some((item) => item.externalId === externalId)) {
+    return res.status(200).json({
+      success: true,
+      message: "WhatsApp webhook event already processed",
+      data: { customerId: customer._id, conversationId: conversation._id, duplicate: true },
+    });
+  }
+
   conversation.messages.push({
-    externalId: message?.id || body.messageId || "",
+    externalId,
     direction: "inbound",
     text: String(text),
     status: "received",
@@ -89,10 +134,46 @@ router.post("/webhook", async (req, res) => {
 });
 
 router.post("/send", apiAuth, async (req, res) => {
-  const { to, text, customerId, conversationId } = req.body;
+  const { to, text, customerId, conversationId } = req.body || {};
   if (!to || !text) {
     throw new AppError(
       "to and text are required",
+      400,
+      "VALIDATION_ERROR"
+    );
+  }
+
+  let conversation = conversationId
+    ? await Conversation.findById(conversationId)
+    : null;
+  if (conversationId && !conversation) {
+    throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
+  }
+
+  let customer = customerId
+    ? await Customer.findById(customerId)
+    : conversation
+      ? await Customer.findById(conversation.customer)
+      : await Customer.findOne({ phone: String(to) });
+  if (customerId && !customer) {
+    throw new AppError("Customer not found", 404, "CUSTOMER_NOT_FOUND");
+  }
+  if (!customer && conversation) {
+    throw new AppError("Conversation customer not found", 409, "INVALID_CONVERSATION");
+  }
+  if (
+    conversation &&
+    String(conversation.customer) !== String(customer._id)
+  ) {
+    throw new AppError(
+      "Conversation does not belong to the selected customer",
+      400,
+      "VALIDATION_ERROR"
+    );
+  }
+  if (customer && String(customer.phone) !== String(to)) {
+    throw new AppError(
+      "Recipient phone does not match the selected customer",
       400,
       "VALIDATION_ERROR"
     );
@@ -123,17 +204,13 @@ router.post("/send", apiAuth, async (req, res) => {
     }
   );
 
-  let customer = customerId
-    ? await Customer.findById(customerId)
-    : await Customer.findOne({ phone: String(to) });
-
   if (!customer) {
     customer = await Customer.create({ phone: String(to) });
   }
 
-  let conversation = conversationId
-    ? await Conversation.findById(conversationId)
-    : await Conversation.findOne({ customer: customer._id });
+  if (!conversation) {
+    conversation = await Conversation.findOne({ customer: customer._id });
+  }
 
   if (!conversation) {
     conversation = await Conversation.create({
@@ -201,6 +278,21 @@ router.get("/conversations/:id", apiAuth, async (req, res) => {
     success: true,
     data: conversation,
   });
+});
+
+router.put("/conversations/:id", apiAuth, async (req, res) => {
+  if (!["active", "closed", "pending"].includes(req.body?.status)) {
+    throw new AppError("Status must be active, closed, or pending", 400, "VALIDATION_ERROR");
+  }
+  const conversation = await Conversation.findByIdAndUpdate(
+    req.params.id,
+    { status: req.body.status },
+    { returnDocument: "after", runValidators: true }
+  ).populate("customer");
+  if (!conversation) {
+    throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
+  }
+  res.status(200).json({ success: true, data: conversation });
 });
 
 module.exports = router;

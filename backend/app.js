@@ -3,21 +3,48 @@ const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
 const { rateLimit } = require("express-rate-limit");
+const cookieParser = require("cookie-parser");
 
 const app = express();
 
+app.set(
+  "trust proxy",
+  process.env.TRUST_PROXY
+    ? Number(process.env.TRUST_PROXY)
+    : process.env.NODE_ENV === "production"
+      ? 1
+      : false
+);
+
 const allowedOrigins = process.env.CORS_ORIGINS
-  ? process.env.CORS_ORIGINS.split(",").map((origin) => origin.trim())
-  : true;
+  ? process.env.CORS_ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean)
+  : process.env.NODE_ENV === "production"
+    ? []
+    : true;
+
+if (process.env.NODE_ENV === "production" && allowedOrigins.length === 0) {
+  throw new Error("CORS_ORIGINS must contain the deployed frontend origin in production");
+}
+if (process.env.NODE_ENV === "production" && (process.env.JWT_SECRET || "").length < 32) {
+  throw new Error("JWT_SECRET must be at least 32 characters in production");
+}
 
 app.use(helmet());
+app.use(cookieParser());
 app.use(
   cors({
     origin: allowedOrigins,
     credentials: true,
   })
 );
-app.use(express.json({ limit: process.env.REQUEST_BODY_LIMIT || "1mb" }));
+app.use(
+  express.json({
+    limit: process.env.REQUEST_BODY_LIMIT || "1mb",
+    verify: (req, res, buffer) => {
+      req.rawBody = buffer;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 if (process.env.RATE_LIMIT_ENABLED !== "false") {
@@ -35,7 +62,10 @@ const leadRoutes = require("./routes/leadRoutes");
 const analyticsRoutes = require("./routes/analyticsRoutes");
 const kippsRoutes = require("./routes/kippsRoutes");
 const whatsappRoutes = require("./routes/whatsappRoutes");
+const authRoutes = require("./routes/authRoutes");
+const customerRoutes = require("./routes/customerRoutes");
 const apiAuth = require("./middleware/auth");
+const { requireAuth } = require("./middleware/auth");
 const { notFoundHandler, errorHandler } = require("./middleware/errorHandler");
 
 app.get("/", (req, res) => {
@@ -46,10 +76,11 @@ app.get("/", (req, res) => {
 });
 
 app.get("/api/health", (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "SalesPilot AI API is healthy",
-    database: require("mongoose").connection.readyState === 1 ? "connected" : "disconnected",
+  const databaseConnected = require("mongoose").connection.readyState === 1;
+  res.status(databaseConnected ? 200 : 503).json({
+    success: databaseConnected,
+    message: databaseConnected ? "SalesPilot AI API is ready" : "SalesPilot AI database is unavailable",
+    database: databaseConnected ? "connected" : "disconnected",
   });
 });
 
@@ -57,6 +88,8 @@ app.use("/api/leads", apiAuth, leadRoutes);
 app.use("/api/analytics", apiAuth, analyticsRoutes);
 app.use("/api/kipps", apiAuth, kippsRoutes);
 app.use("/api/whatsapp", whatsappRoutes);
+app.use("/api/auth", authRoutes);
+app.use("/api/customers", requireAuth, customerRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

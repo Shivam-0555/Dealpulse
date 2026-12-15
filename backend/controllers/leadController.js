@@ -7,7 +7,7 @@ const escapeRegex = (value) =>
   String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const validateLeadInput = (body, partial = false) => {
-  const allowed = ["name", "email", "phone", "company", "source", "status", "notes"];
+  const allowed = ["name", "email", "phone", "company", "source", "status", "notes", "assignedTo"];
   const unexpected = Object.keys(body).filter((key) => !allowed.includes(key));
   if (unexpected.length) {
     throw new AppError(
@@ -125,7 +125,7 @@ exports.getLeadById = async (req, res) => {
 exports.updateLead = async (req, res) => {
   validateLeadInput(req.body, true);
   const lead = await Lead.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
+    returnDocument: "after",
     runValidators: true,
   });
 
@@ -156,9 +156,9 @@ exports.deleteLead = async (req, res) => {
 exports.scoreLead = async (req, res) => {
   const lead = await requireLead(req.params.id);
   const requestedProvider = req.body?.provider || process.env.AI_PROVIDER || "heuristic";
-  if (!["heuristic", "kipps"].includes(requestedProvider)) {
+  if (!["heuristic", "kipps", "openai"].includes(requestedProvider)) {
     throw new AppError(
-      "Provider must be either heuristic or kipps",
+      "Provider must be heuristic, kipps, or openai",
       400,
       "VALIDATION_ERROR"
     );
@@ -189,4 +189,17 @@ exports.qualifyLead = async (req, res) => {
     provider: req.body?.provider || process.env.AI_PROVIDER || "heuristic",
   };
   return exports.scoreLead(req, res);
+};
+
+exports.getLeadIntelligence = async (req, res) => {
+  const lead = await requireLead(req.params.id);
+  const result = await scoreLead(lead);
+  lead.score = result.score;
+  lead.qualification = result.qualification;
+  lead.aiSummary = result.summary;
+  lead.aiReasons = result.reasons;
+  lead.aiProvider = result.provider;
+  lead.lastScoredAt = new Date();
+  await lead.save();
+  res.status(200).json({ success: true, data: result });
 };

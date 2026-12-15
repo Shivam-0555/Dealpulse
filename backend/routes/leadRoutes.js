@@ -10,6 +10,7 @@ const {
   deleteLead,
   scoreLead,
   qualifyLead,
+  getLeadIntelligence,
 } = require("../controllers/leadController");
 
 // Create lead
@@ -30,5 +31,6 @@ router.delete("/:id", deleteLead);
 router.post("/:id/qualify", qualifyLead);
 
 router.post("/:id/score", scoreLead);
+router.get("/:id/intelligence", getLeadIntelligence);
 
 module.exports = router;
