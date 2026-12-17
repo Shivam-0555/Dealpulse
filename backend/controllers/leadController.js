@@ -38,6 +38,30 @@ const requireLead = async (id) => {
   return lead;
 };
 
+const persistLeadAnalysis = (lead, result) => {
+  lead.score = result.score;
+  lead.qualification = result.qualification;
+  lead.aiSummary = result.summary;
+  lead.aiReasons = result.reasons || result.riskFactors || [];
+  lead.aiProvider = result.provider;
+  lead.aiInsights = {
+    strengths: result.strengths || [],
+    weaknesses: result.weaknesses || [],
+    buyingIntentIndicators: result.buyingIntentIndicators || [],
+    riskFactors: result.riskFactors || [],
+    qualificationReasoning: result.qualificationReasoning || "",
+    recommendedActions: result.recommendedActions || [],
+    suggestedFollowUpMessage: result.suggestedFollowUpMessage || "",
+    conversionStrategy: result.conversionStrategy || "",
+    insightsProvider: result.insightsProvider || "rule-based",
+    requestedProvider: result.requestedProvider || result.provider,
+    fallback: Boolean(result.fallback),
+    fallbackReason: result.fallbackReason || "",
+    scoreBreakdown: result.scoreBreakdown || [],
+  };
+  lead.lastScoredAt = new Date();
+};
+
 // 1. CREATE LEAD
 exports.createLead = async (req, res) => {
   validateLeadInput(req.body);
@@ -156,21 +180,16 @@ exports.deleteLead = async (req, res) => {
 exports.scoreLead = async (req, res) => {
   const lead = await requireLead(req.params.id);
   const requestedProvider = req.body?.provider || process.env.AI_PROVIDER || "heuristic";
-  if (!["heuristic", "kipps", "openai"].includes(requestedProvider)) {
+  if (!["heuristic", "kipps", "openai", "ollama"].includes(requestedProvider)) {
     throw new AppError(
-      "Provider must be heuristic, kipps, or openai",
+      "Provider must be heuristic, kipps, openai, or ollama",
       400,
       "VALIDATION_ERROR"
     );
   }
 
   const result = await scoreLead(lead, requestedProvider);
-  lead.score = result.score;
-  lead.qualification = result.qualification;
-  lead.aiSummary = result.summary;
-  lead.aiReasons = result.reasons;
-  lead.aiProvider = result.provider;
-  lead.lastScoredAt = new Date();
+  persistLeadAnalysis(lead, result);
   await lead.save();
 
   res.status(200).json({
@@ -194,12 +213,7 @@ exports.qualifyLead = async (req, res) => {
 exports.getLeadIntelligence = async (req, res) => {
   const lead = await requireLead(req.params.id);
   const result = await scoreLead(lead);
-  lead.score = result.score;
-  lead.qualification = result.qualification;
-  lead.aiSummary = result.summary;
-  lead.aiReasons = result.reasons;
-  lead.aiProvider = result.provider;
-  lead.lastScoredAt = new Date();
+  persistLeadAnalysis(lead, result);
   await lead.save();
   res.status(200).json({ success: true, data: result });
 };

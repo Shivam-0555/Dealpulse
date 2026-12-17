@@ -6,6 +6,7 @@ SalesPilot-AI is an end-to-end CRM for lead management, customer management, Wha
 
 - Node.js 20.19.0 or newer (or 22.12.0 or newer)
 - MongoDB 7 or newer, or MongoDB Atlas
+- Optional: Ollama 0.40.23 with `qwen2.5:3b` for local model-generated analysis
 - Optional: OpenAI-compatible API credentials
 - Optional: Kipps.AI credentials
 - Optional: WhatsApp Cloud API credentials
@@ -22,6 +23,16 @@ SalesPilot-AI is an end-to-end CRM for lead management, customer management, Wha
    ```
 
 3. Set at least `MONGO_URI` and `JWT_SECRET` in `backend/.env`.
+   The backend `.env.example` selects local Ollama by default. To use it, ensure Ollama is running with `qwen2.5:3b` pulled and use:
+
+   ```dotenv
+   AI_PROVIDER=ollama
+   OLLAMA_BASE_URL=http://localhost:11434
+   OLLAMA_MODEL=qwen2.5:3b
+   OLLAMA_TIMEOUT_MS=120000
+   ```
+
+   Ollama must be reachable from the backend host. `localhost` on a cloud deployment refers to that deployment container, not your development computer.
 4. Start the backend:
 
    ```powers
@@ -49,10 +60,14 @@ The frontend runs on `http://127.0.0.1:3000` and proxies `/api` to `http://127.0
 | `JWT_EXPIRES_IN` | Session lifetime, for example `8h` |
 | `CORS_ORIGINS` | Comma-separated allowed frontend origins |
 | `API_KEY` | Optional legacy/shared API key; JWT is used when this is unset |
-| `AI_PROVIDER` | `heuristic`, `openai`, or `kipps` |
+| `AI_PROVIDER` | `heuristic`, `openai`, `kipps`, or `ollama` |
+| `AI_TIMEOUT_MS` | OpenAI request timeout in milliseconds (default `15000`) |
 | `OPENAI_API_KEY` | OpenAI API key for real AI analysis |
 | `OPENAI_API_URL` | OpenAI-compatible chat completions endpoint |
 | `OPENAI_MODEL` | Model name, default `gpt-4o-mini` |
+| `OLLAMA_BASE_URL` | Local/reachable Ollama server URL, default `http://localhost:11434` |
+| `OLLAMA_MODEL` | Ollama model name, default `qwen2.5:3b` |
+| `OLLAMA_TIMEOUT_MS` | Ollama request timeout in milliseconds (default `120000`) |
 | `KIPPS_API_KEY` | Kipps.AI API key |
 | `KIPPS_BASE_URL` | Kipps.AI base URL |
 | `KIPPS_SCORE_URL` | Optional direct lead-score endpoint |
@@ -61,12 +76,13 @@ The frontend runs on `http://127.0.0.1:3000` and proxies `/api` to `http://127.0
 | `WHATSAPP_API_URL` | WhatsApp-compatible outgoing message endpoint |
 | `WHATSAPP_API_TOKEN` | Outgoing WhatsApp API bearer token |
 
-Do not commit `.env` or `.env.local`. The application returns provider configuration errors rather than fabricated AI or WhatsApp responses.
+Do not commit `.env` or `.env.local`. Lead analysis returns a complete, explicitly labeled rule-based assessment when the selected AI provider is missing or unavailable; malformed provider responses remain errors. WhatsApp integration failures are returned as errors.
 
 ## Test commands
 
 ```powers
 cd D:\SalesPilot-AI\backend
+node --test tests/aiService.test.js
 $env:MONGO_URI='mongodb://127.0.0.1:27018/salespilot_test'
 npm test
 
@@ -94,7 +110,8 @@ npm run build
 
 ### External integrations
 
-- The default `AI_PROVIDER=heuristic` uses explainable local scoring, not a hosted AI model. For OpenAI, set `AI_PROVIDER=openai` and `OPENAI_API_KEY`; for Kipps, set `AI_PROVIDER=kipps`, `KIPPS_API_KEY`, and `KIPPS_SCORE_URL`.
+- The default application fallback is `heuristic`, which uses explainable local scoring and rule-based sales insights, not a hosted AI model. For local model-generated analysis, set `AI_PROVIDER=ollama`; requests to Ollama stay on the backend and use the configured model. For OpenAI, set `AI_PROVIDER=openai` and `OPENAI_API_KEY`. For Kipps, set `AI_PROVIDER=kipps`, `KIPPS_API_KEY`, and `KIPPS_SCORE_URL`; Kipps supplies the score while insights remain explicitly labeled rule-based.
+- If Ollama, OpenAI, or Kipps is unconfigured or unavailable, lead analysis falls back to the local rule-based assessment and identifies the fallback in the response and UI. If Ollama omits weaknesses or risks, rule-based qualification gaps supplement those sections and the UI identifies the mixed source. Invalid model responses are returned as errors rather than silently replaced. AI-generated analyses include an executive summary, strengths, weaknesses, buying-intent indicators, risks, qualification reasoning, recommended actions, a suggested follow-up message, and a conversion strategy.
 - WhatsApp requires a configured incoming webhook and outbound provider endpoint/token. Set `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` (recommended), `WHATSAPP_API_URL`, and `WHATSAPP_API_TOKEN` as applicable to the provider.
 - Register `https://<render-service-host>/api/whatsapp/webhook` with the external WhatsApp provider. Confirm inbound delivery and outbound messaging with real provider credentials before claiming those integrations are live.
 - No deployment or external credential setup is performed by this repository.

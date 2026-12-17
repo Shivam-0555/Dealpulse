@@ -370,20 +370,30 @@ test("authentication, protected customer CRUD, and lead intelligence work", asyn
   const intelligence = await http(`/api/leads/${lead.body.data._id}/intelligence`);
   assert.equal(intelligence.status, 200);
   assert.equal(intelligence.body.data.provider, "heuristic");
-  assert.equal(intelligence.body.data.recommendedActions, undefined);
+  assert.equal(intelligence.body.data.insightsProvider, "rule-based");
+  assert.ok(intelligence.body.data.strengths.length > 0);
+  assert.ok(intelligence.body.data.weaknesses.length > 0);
+  assert.ok(intelligence.body.data.buyingIntentIndicators.length > 0);
+  assert.ok(intelligence.body.data.riskFactors.length > 0);
+  assert.ok(intelligence.body.data.recommendedActions.length > 0);
+  assert.ok(intelligence.body.data.suggestedFollowUpMessage);
+  assert.ok(intelligence.body.data.conversionStrategy);
   const persistedLead = await Lead.findById(lead.body.data._id);
   assert.equal(persistedLead.aiProvider, "heuristic");
+  assert.equal(persistedLead.aiInsights.insightsProvider, "rule-based");
+  assert.ok(persistedLead.aiInsights.recommendedActions.length > 0);
   assert.ok(persistedLead.lastScoredAt);
 
   const previousOpenAiKey = process.env.OPENAI_API_KEY;
   delete process.env.OPENAI_API_KEY;
   try {
-    const missingCredentials = await http(`/api/leads/${lead.body.data._id}/score`, {
+    const fallbackScoring = await http(`/api/leads/${lead.body.data._id}/score`, {
       method: "POST",
       body: JSON.stringify({ provider: "openai" }),
     });
-    assert.equal(missingCredentials.status, 503);
-    assert.equal(missingCredentials.body.code, "INTEGRATION_NOT_CONFIGURED");
+    assert.equal(fallbackScoring.status, 200);
+    assert.equal(fallbackScoring.body.data.scoring.fallback, true);
+    assert.equal(fallbackScoring.body.data.scoring.insightsProvider, "rule-based");
   } finally {
     if (previousOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previousOpenAiKey;

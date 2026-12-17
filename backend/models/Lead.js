@@ -1,6 +1,36 @@
 
 const mongoose = require("mongoose");
 
+const aiInsightsSchema = new mongoose.Schema(
+  {
+    strengths: { type: [String], default: [] },
+    weaknesses: { type: [String], default: [] },
+    buyingIntentIndicators: { type: [String], default: [] },
+    riskFactors: { type: [String], default: [] },
+    qualificationReasoning: { type: String, default: "" },
+    recommendedActions: { type: [String], default: [] },
+    suggestedFollowUpMessage: { type: String, default: "" },
+    conversionStrategy: { type: String, default: "" },
+    insightsProvider: {
+      type: String,
+      enum: ["rule-based", "openai", "ollama", "ollama+rule-based"],
+      default: "rule-based",
+    },
+    requestedProvider: {
+      type: String,
+      enum: ["heuristic", "kipps", "openai", "ollama"],
+      default: "heuristic",
+    },
+    fallback: { type: Boolean, default: false },
+    fallbackReason: { type: String, default: "" },
+    scoreBreakdown: {
+      type: [{ factor: String, points: Number }],
+      default: [],
+    },
+  },
+  { _id: false }
+);
+
 const leadSchema = new mongoose.Schema(
   {
     name: {
@@ -67,9 +97,13 @@ const leadSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    aiInsights: {
+      type: aiInsightsSchema,
+      default: undefined,
+    },
     aiProvider: {
       type: String,
-      enum: ["heuristic", "kipps", "openai"],
+      enum: ["heuristic", "kipps", "openai", "ollama"],
       default: "heuristic",
     },
     lastScoredAt: {

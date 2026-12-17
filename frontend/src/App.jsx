@@ -6,16 +6,40 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '
 
 const api = async (path, options = {}) => {
   const token = localStorage.getItem('salespilot_token')
-  const response = await fetch(`${API_BASE_URL}/api${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(API_KEY ? { 'x-api-key': API_KEY } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    },
-  })
-  const body = await response.json().catch(() => ({ message: 'Invalid server response' }))
+  let response
+  try {
+    response = await fetch(`${API_BASE_URL}/api${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(API_KEY ? { 'x-api-key': API_KEY } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(options.headers || {}),
+      },
+    })
+  } catch (requestError) {
+    if (requestError instanceof TypeError) {
+      throw new Error(import.meta.env.DEV
+        ? 'Cannot reach the API. Start the backend server on port 5000 and try again.'
+        : 'Cannot connect to the server. Check your connection and try again.')
+    }
+    throw requestError
+  }
+
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.includes('application/json')) {
+    if (import.meta.env.DEV && response.status >= 500) {
+      throw new Error('The backend is not responding. Start the backend server on port 5000 and try again.')
+    }
+    throw new Error(`The server returned an unexpected response (${response.status}).`)
+  }
+
+  let body
+  try {
+    body = await response.json()
+  } catch {
+    throw new Error('The server returned invalid JSON. Please try again.')
+  }
   if (!response.ok) throw new Error(body.message || 'Request failed')
   return body
 }
@@ -41,6 +65,7 @@ function Login({ onAuthenticated }) {
   const [form, setForm] = useState({ name: '', email: '', password: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
   const submit = async (event) => {
     event.preventDefault()
     setBusy(true); setError('')
@@ -54,23 +79,44 @@ function Login({ onAuthenticated }) {
   }
   return (
     <div className="login-page">
-      <section className="login-brand"><img className="login-logo" src="/salespilot-logo.png" alt="SalesPilot" /><p>One workspace for leads, conversations, and intelligent sales decisions.</p></section>
-      <form className="login-card" onSubmit={submit}>
-        <div className="login-lockup" aria-label="SalesPilot AI">
+      <section className="login-brand">
+        <a className="login-brand-mark" href="/" aria-label="SalesPilot home">
           <img src="/salespilot-logo.png" alt="" />
           <span>SalesPilot <strong>AI</strong></span>
+        </a>
+        <div className="login-brand-content">
+          <div className="login-kicker"><span /> BUILT FOR THE WAY YOU SELL</div>
+          <h1>Good sales<br />starts with a<br /><em>real conversation.</em></h1>
+          <p>Keep every lead, follow-up, and customer moment in one clear place. So your next step always feels obvious.</p>
         </div>
-        <p className="eyebrow">{mode === 'login' ? 'WELCOME BACK' : 'CREATE ACCOUNT'}</p>
-        <h2>{mode === 'login' ? 'Sign in to your account' : 'Create your workspace'}</h2>
-        {mode === 'register' && <label>Full name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>}
-        <label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
-        <label>Password<input required type="password" minLength={8} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
-        {error && <div className="inline-error">{error}</div>}
-        <button className="primary-button full" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
-        <button type="button" className="link-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError('') }}>
-          {mode === 'login' ? 'Need an account? Create one' : 'Already have an account? Sign in'}
-        </button>
-      </form>
+        <div className="login-brand-footer"><span>LESS CHASING. MORE CLOSING.</span><span>MADE FOR PEOPLE, NOT PIPELINES.</span></div>
+      </section>
+      <section className="login-side">
+        <form className="login-card" onSubmit={submit}>
+          <div className="login-form-heading">
+            <p className="eyebrow">{mode === 'login' ? 'YOUR WORKSPACE' : 'A FRESH START'}</p>
+            <h2>{mode === 'login' ? 'Welcome back.' : "Let's get you set up."}</h2>
+            <p>{mode === 'login' ? 'Pick up right where your team left off.' : 'Create your account and bring your sales work together.'}</p>
+          </div>
+          {mode === 'register' && <label className="login-field">Full name<input autoComplete="name" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
+          <label className="login-field">Email address<input autoComplete="email" required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
+          <label className="login-field">Password
+            <span className="login-password-wrap">
+              <input autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required type={showPassword ? 'text' : 'password'} minLength={8} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" />
+              <button className="password-toggle" type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button>
+            </span>
+          </label>
+          {error && <div className="login-error" role="alert">{error}</div>}
+          <button className="login-submit" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in to SalesPilot' : 'Create your account'}<span aria-hidden="true">→</span></button>
+          <div className="login-switch">
+            <span>{mode === 'login' ? 'New to SalesPilot?' : 'Already have an account?'}</span>
+            <button type="button" className="link-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setShowPassword(false) }}>
+              {mode === 'login' ? 'Create an account' : 'Sign in'}
+            </button>
+          </div>
+        </form>
+        <div className="login-side-footer"><span className="login-secure-mark">✓</span> Your workspace, your team, your next big win.</div>
+      </section>
     </div>
   )
 }
@@ -176,8 +222,39 @@ function DistributionList({ data, colors }) {
   return <div className="qualification-list">{entries.map((name) => { const value = data.find((item) => item._id === name)?.count || 0; return <div className="qualification-row" key={name}><div><span style={{ background: colors[name] }} />{name}</div><div className="bar-track"><span style={{ width: `${(value / total) * 100}%`, background: colors[name] }} /></div><strong>{value}</strong></div> })}</div>
 }
 
-function LeadTable({ leads, onOpen, onQualify, onDelete }) {
-  return <div className="table-wrap"><table><thead><tr><th>Lead</th><th>Company</th><th>Status</th><th>Qualification</th><th>Score</th><th>Actions</th></tr></thead><tbody>{leads.map((lead) => <tr key={lead._id}><td><button className="lead-name-button" onClick={() => onOpen?.(lead)}><span className="mini-avatar">{lead.name?.charAt(0)}</span><span><strong>{lead.name}</strong><small>{lead.email || lead.phone}</small></span></button></td><td>{lead.company || '-'}</td><td><span className={`status status-${lead.status?.toLowerCase()}`}>{lead.status}</span></td><td><span className={`qualification qualification-${lead.qualification?.toLowerCase()}`}>{lead.qualification}</span></td><td><strong>{lead.score}</strong></td><td>{(onQualify || onDelete) && <div className="row-actions">{onQualify && <button onClick={() => onQualify(lead._id)} title="Analyze lead"><Icon name="spark" /></button>}{onDelete && <button className="danger" onClick={() => onDelete(lead._id)} title="Delete lead">×</button>}</div>}</td></tr>)}</tbody></table>{leads.length === 0 && <div className="empty-state"><strong>No leads found</strong><p>Create a lead or adjust your filters.</p></div>}</div>
+function LeadTable({ leads, onOpen, onAnalyze, analyzingId, onDelete }) {
+  return <div className="table-wrap"><table><thead><tr><th>Lead</th><th>Company</th><th>Status</th><th>Qualification</th><th>Score</th><th>Actions</th></tr></thead><tbody>{leads.map((lead) => <tr key={lead._id}><td><button className="lead-name-button" onClick={() => onOpen?.(lead)}><span className="mini-avatar">{lead.name?.charAt(0)}</span><span><strong>{lead.name}</strong><small>{lead.email || lead.phone}</small></span></button></td><td>{lead.company || '-'}</td><td><span className={`status status-${lead.status?.toLowerCase()}`}>{lead.status}</span></td><td><span className={`qualification qualification-${lead.qualification?.toLowerCase()}`}>{lead.qualification}</span></td><td><strong>{lead.score}</strong></td><td>{(onAnalyze || onDelete) && <div className="row-actions">{onAnalyze && <button type="button" onClick={() => onAnalyze(lead)} disabled={Boolean(analyzingId)} title={analyzingId === lead._id ? 'Analyzing lead...' : 'Analyze lead'} aria-label={analyzingId === lead._id ? 'Analyzing lead' : `Analyze ${lead.name}`}><Icon name="spark" /></button>}{onDelete && <button type="button" className="danger" onClick={() => onDelete(lead._id)} title="Delete lead">×</button>}</div>}</td></tr>)}</tbody></table>{leads.length === 0 && <div className="empty-state"><strong>No leads found</strong><p>Create a lead or adjust your filters.</p></div>}</div>
+}
+
+function IntelligenceResult({ intelligence }) {
+  const analysisMethod = intelligence.insightsProvider === 'openai'
+    ? 'OpenAI-generated analysis'
+    : intelligence.insightsProvider === 'ollama'
+      ? `Ollama-generated analysis${intelligence.model ? ` (${intelligence.model})` : ''}`
+      : intelligence.insightsProvider === 'ollama+rule-based'
+        ? `Ollama analysis with rule-based qualification gaps${intelligence.model ? ` (${intelligence.model})` : ''}`
+      : `${intelligence.provider || 'Heuristic'} scoring · rule-based insights`
+  const renderList = (items, emptyMessage) => (
+    <ul>{Array.isArray(items) && items.length ? items.map((item, index) => <li key={`${index}-${item}`}>{item}</li>) : <li>{emptyMessage}</li>}</ul>
+  )
+
+  return <div className="intelligence-result">
+    {intelligence.fallback && <div className="intelligence-fallback" role="status">{intelligence.fallbackReason || 'The configured AI provider was unavailable; rule-based insights are shown instead.'}</div>}
+    <div className="score-ring"><strong>{intelligence.score}</strong><span>{intelligence.qualification}</span></div>
+    <div className="intelligence-copy">
+      <p className="intelligence-provider">Analysis method: {analysisMethod}</p>
+      <h2>Executive summary</h2><p>{intelligence.summary}</p>
+      <h3>Lead strengths</h3>{renderList(intelligence.strengths, 'No strengths could be established from the available lead details.')}
+      <h3>Lead weaknesses</h3>{renderList(intelligence.weaknesses, 'No specific weaknesses were identified from the available record.')}
+      <h3>Buying intent indicators</h3>{renderList(intelligence.buyingIntentIndicators, 'No buying-intent indicators were returned.')}
+      <h3>Risk factors</h3>{renderList(intelligence.riskFactors || intelligence.reasons, 'No specific risk factors were identified.')}
+      <h3>Qualification reasoning</h3><p>{intelligence.qualificationReasoning || 'No qualification reasoning was returned.'}</p>
+      {intelligence.scoreBreakdown?.length > 0 && <><h4>Score factors</h4>{renderList(intelligence.scoreBreakdown.map(({ factor, points }) => `${factor}: ${points >= 0 ? '+' : ''}${points}`), '')}</>}
+      <h3>Recommended next actions</h3>{renderList(intelligence.recommendedActions, 'No next actions were returned.')}
+      <div className="intelligence-follow-up"><h3>Suggested follow-up message</h3><p>{intelligence.suggestedFollowUpMessage || 'No follow-up message was returned.'}</p></div>
+      <h3>Conversion strategy</h3><p>{intelligence.conversionStrategy || 'No conversion strategy was returned.'}</p>
+    </div>
+  </div>
 }
 
 function LeadsPage({ notify }) {
@@ -188,6 +265,8 @@ function LeadsPage({ notify }) {
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
   const [selected, setSelected] = useState(null)
+  const [analyzingId, setAnalyzingId] = useState('')
+  const [analysis, setAnalysis] = useState(null)
   const [form, setForm] = useState({ name: '', phone: '', email: '', company: '', source: 'Website', status: 'New', notes: '' })
   const [error, setError] = useState('')
   const load = useCallback(() => {
@@ -208,8 +287,21 @@ function LeadsPage({ notify }) {
   }
   const edit = (lead) => { setSelected(lead); setForm({ name: lead.name || '', phone: lead.phone || '', email: lead.email || '', company: lead.company || '', source: lead.source || 'Website', status: lead.status || 'New', notes: lead.notes || '' }); setShowForm(true) }
   const remove = async (id) => { if (!window.confirm('Delete this lead?')) return; try { await api(`/leads/${id}`, { method: 'DELETE' }); notify('Lead deleted'); load() } catch (requestError) { setError(requestError.message) } }
-  const qualify = async (id) => { try { await api(`/leads/${id}/qualify`, { method: 'POST', body: JSON.stringify({}) }); notify('Lead analyzed'); load() } catch (requestError) { setError(requestError.message) } }
-  return <div className="page"><PageHeader eyebrow="PIPELINE" title="Leads" action="Add lead" onAction={() => { setSelected(null); setShowForm(true) }} /><article className="panel"><div className="lead-toolbar"><label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search leads..." /></label><div className="filters"><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option>{['New','Contacted','Qualified','Converted','Lost'].map((item) => <option key={item}>{item}</option>)}</select><select value={qualification} onChange={(event) => setQualification(event.target.value)}><option value="">All qualifications</option>{['Cold','Warm','Hot'].map((item) => <option key={item}>{item}</option>)}</select></div></div>{error && <div className="inline-error">{error}</div>}{loading ? <div className="loading">Loading leads...</div> : <LeadTable leads={leads} onOpen={edit} onQualify={qualify} onDelete={remove} />}</article>{showForm && <Modal title={selected ? 'Edit lead' : 'Add lead'} onClose={() => setShowForm(false)}><form onSubmit={save} className="form-grid"><label>Full name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Phone<input required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label><label>Email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label><label>Company<input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} /></label><label>Source<select value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })}><option>Website</option><option>Referral</option><option>Campaign</option><option>WhatsApp</option><option>Inbound Call</option></select></label><label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>{['New','Contacted','Qualified','Converted','Lost'].map((item) => <option key={item}>{item}</option>)}</select></label><label className="full-field">Notes<textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>{error && <div className="inline-error full-field">{error}</div>}<div className="modal-actions full-field"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" type="submit">{selected ? 'Save changes' : 'Create lead'}</button></div></form></Modal>}</div>
+  const analyzeLead = async (lead) => {
+    setAnalyzingId(lead._id)
+    setError('')
+    try {
+      const response = await api(`/leads/${lead._id}/intelligence`)
+      setAnalysis({ leadName: lead.name, ...response.data })
+      notify('Lead analysis complete')
+      load()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setAnalyzingId('')
+    }
+  }
+  return <div className="page"><PageHeader eyebrow="PIPELINE" title="Leads" action="Add lead" onAction={() => { setSelected(null); setShowForm(true) }} /><article className="panel"><div className="lead-toolbar"><label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search leads..." /></label><div className="filters"><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option>{['New','Contacted','Qualified','Converted','Lost'].map((item) => <option key={item}>{item}</option>)}</select><select value={qualification} onChange={(event) => setQualification(event.target.value)}><option value="">All qualifications</option>{['Cold','Warm','Hot'].map((item) => <option key={item}>{item}</option>)}</select></div></div>{error && <div className="inline-error" role="alert">{error}</div>}{analyzingId && <div className="lead-analysis-loading" role="status">Analyzing lead and preparing recommendations...</div>}{loading ? <div className="loading">Loading leads...</div> : <LeadTable leads={leads} onOpen={edit} onAnalyze={analyzeLead} analyzingId={analyzingId} onDelete={remove} />}</article>{showForm && <Modal title={selected ? 'Edit lead' : 'Add lead'} onClose={() => setShowForm(false)}><form onSubmit={save} className="form-grid"><label>Full name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Phone<input required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label><label>Email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label><label>Company<input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} /></label><label>Source<select value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })}><option>Website</option><option>Referral</option><option>Campaign</option><option>WhatsApp</option><option>Inbound Call</option></select></label><label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>{['New','Contacted','Qualified','Converted','Lost'].map((item) => <option key={item}>{item}</option>)}</select></label><label className="full-field">Notes<textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>{error && <div className="inline-error full-field">{error}</div>}<div className="modal-actions full-field"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" type="submit">{selected ? 'Save changes' : 'Create lead'}</button></div></form></Modal>}{analysis && <Modal title={`${analysis.leadName} analysis`} onClose={() => setAnalysis(null)}><IntelligenceResult intelligence={analysis} /></Modal>}</div>
 }
 
 function Modal({ title, onClose, children }) {
@@ -271,14 +363,20 @@ function IntelligencePage({ notify }) {
   const [selectedId, setSelectedId] = useState('')
   const [intelligence, setIntelligence] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [leadsLoading, setLeadsLoading] = useState(true)
   const [error, setError] = useState('')
-  useEffect(() => { api('/leads?limit=100&sortBy=score&sortOrder=desc').then((response) => setLeads(response.data)).catch((requestError) => setError(requestError.message)) }, [])
+  useEffect(() => {
+    api('/leads?limit=100&sortBy=score&sortOrder=desc')
+      .then((response) => setLeads(response.data))
+      .catch((requestError) => setError(requestError.message))
+      .finally(() => setLeadsLoading(false))
+  }, [])
   const analyze = async () => {
     if (!selectedId) return
     setLoading(true); setError(''); setIntelligence(null)
     try { const response = await api(`/leads/${selectedId}/intelligence`); setIntelligence(response.data); notify('Lead analysis complete') } catch (requestError) { setError(requestError.message) } finally { setLoading(false) }
   }
-  return <div className="page"><PageHeader eyebrow="LEAD INTELLIGENCE" title="Lead analysis" /><article className="panel intelligence-panel"><div className="intelligence-controls"><label>Select lead<select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}><option value="">Choose a lead</option>{leads.map((lead) => <option key={lead._id} value={lead._id}>{lead.name} — {lead.company || 'No company'}</option>)}</select></label><button className="primary-button" onClick={analyze} disabled={!selectedId || loading}><Icon name="spark" />{loading ? 'Analyzing...' : 'Analyze lead'}</button></div>{error && <div className="inline-error">{error}</div>}{intelligence ? <div className="intelligence-result"><div className="score-ring"><strong>{intelligence.score}</strong><span>{intelligence.qualification}</span></div><div className="intelligence-copy"><p>Analysis by {intelligence.provider}</p><h2>Executive summary</h2><p>{intelligence.summary}</p><h3>Recommended actions</h3><ul>{intelligence.recommendedActions?.length ? intelligence.recommendedActions.map((item) => <li key={item}>{item}</li>) : <li>No provider recommendations were returned.</li>}</ul><h3>Reasons</h3><ul>{intelligence.reasons?.length ? intelligence.reasons.map((item) => <li key={item}>{item}</li>) : <li>No detailed reasons were returned.</li>}</ul></div></div> : <div className="empty-state"><strong>Ready for analysis</strong><p>Select a lead and run the configured scoring provider.</p></div>}</article></div>
+  return <div className="page"><PageHeader eyebrow="LEAD INTELLIGENCE" title="Lead analysis" /><article className="panel intelligence-panel"><div className="intelligence-controls"><label>Select lead<select value={selectedId} disabled={leadsLoading} onChange={(event) => { setSelectedId(event.target.value); setIntelligence(null); setError('') }}><option value="">{leadsLoading ? 'Loading leads...' : 'Choose a lead'}</option>{leads.map((lead) => <option key={lead._id} value={lead._id}>{lead.name} — {lead.company || 'No company'}</option>)}</select></label><button type="button" className="primary-button" onClick={analyze} disabled={!selectedId || loading || leadsLoading}><Icon name="spark" />{loading ? 'Analyzing...' : 'Analyze lead'}</button></div>{error && <div className="inline-error" role="alert">{error}</div>}{loading ? <div className="loading" role="status">Analyzing lead details and preparing recommendations...</div> : intelligence ? <IntelligenceResult intelligence={intelligence} /> : <div className="empty-state"><strong>{leadsLoading ? 'Loading leads' : leads.length ? 'Ready for analysis' : 'No leads available'}</strong><p>{leadsLoading ? 'Fetching your lead records...' : leads.length ? 'Select a lead to see its qualification, risks, and next-step recommendations.' : 'Create a lead first, then return to run its analysis.'}</p></div>}</article></div>
 }
 
 function AnalyticsPage() {
