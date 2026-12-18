@@ -198,7 +198,7 @@ test("authenticated lead-intelligence API returns and persists the OpenAI analys
   }
 });
 
-test("authenticated lead-intelligence API runs Ollama and persists its provider identity", async () => {
+test("authenticated lead-intelligence API caches Ollama results and misses after lead data changes", async () => {
   const originalPost = axios.post;
   const originalFindById = Lead.findById;
   const generated = {
@@ -214,9 +214,16 @@ test("authenticated lead-intelligence API runs Ollama and persists its provider 
     suggestedFollowUpMessage: "Hi Riya, can we schedule a demo for Northstar Labs?",
     conversionStrategy: "Validate the use case and decision process during the demo.",
   };
-  const record = { ...lead, _id: "mock-ollama-lead-id", save: async () => undefined };
+  const record = {
+    ...lead,
+    notes: `${lead.notes} (Ollama cache test)`,
+    _id: "mock-ollama-lead-id",
+    save: async () => undefined,
+  };
   let upstreamAuthorization;
+  let upstreamCalls = 0;
   axios.post = async (url, body, config) => {
+    upstreamCalls += 1;
     assert.equal(url, "http://127.0.0.1:11434/api/chat");
     assert.equal(body.model, "qwen2.5:3b");
     upstreamAuthorization = config.headers.Authorization;
@@ -237,14 +244,17 @@ test("authenticated lead-intelligence API runs Ollama and persists its provider 
       AI_PROVIDER: "ollama",
       OLLAMA_BASE_URL: "http://127.0.0.1:11434",
       OLLAMA_MODEL: "qwen2.5:3b",
+      OLLAMA_KEEP_ALIVE: "10m",
     }, async () => {
       const app = require("../app");
       server = app.listen(0);
       await new Promise((resolve) => server.once("listening", resolve));
-      const response = await fetch(
-        `http://127.0.0.1:${server.address().port}/api/leads/mock-ollama-lead-id/intelligence`,
-        { headers: { "x-api-key": "unit-test-api-key" } }
-      );
+      const requestAnalysis = () =>
+        fetch(
+          `http://127.0.0.1:${server.address().port}/api/leads/mock-ollama-lead-id/intelligence`,
+          { headers: { "x-api-key": "unit-test-api-key" } }
+        );
+      const response = await requestAnalysis();
       const body = await response.json();
 
       assert.equal(response.status, 200);
@@ -256,6 +266,16 @@ test("authenticated lead-intelligence API runs Ollama and persists its provider 
       assert.equal(record.aiInsights.insightsProvider, "ollama");
       assert.equal(record.aiInsights.requestedProvider, "ollama");
       assert.equal(upstreamAuthorization, undefined);
+      assert.equal(upstreamCalls, 1);
+
+      const cachedResponse = await requestAnalysis();
+      assert.equal(cachedResponse.status, 200);
+      assert.equal(upstreamCalls, 1);
+
+      record.notes += " Updated purchase timeline.";
+      const changedLeadResponse = await requestAnalysis();
+      assert.equal(changedLeadResponse.status, 200);
+      assert.equal(upstreamCalls, 2);
     });
   } finally {
     if (server) {
@@ -365,15 +385,18 @@ test("Ollama generates validated lead insights using the configured local model"
 
   try {
     await withEnvironment({
-      OLLAMA_BASE_URL: "http://127.0.0.1:11434/",
+      OLLAMA_BASE_URL: "http://127.0.0.1:11438/",
       OLLAMA_MODEL: "qwen2.5:3b",
+      OLLAMA_KEEP_ALIVE: "10m",
       OLLAMA_TIMEOUT_MS: "120000",
     }, async () => {
-      const result = await scoreLead(lead, "ollama");
-      assert.equal(request.url, "http://127.0.0.1:11434/api/chat");
+      const result = await scoreLead({ ...lead, name: "Ollama Payload Test" }, "ollama");
+      assert.equal(request.url, "http://127.0.0.1:11438/api/chat");
       assert.equal(request.body.model, "qwen2.5:3b");
       assert.equal(request.body.stream, false);
       assert.equal(request.body.format, "json");
+      assert.equal(request.body.keep_alive, "10m");
+      assert.equal(request.body.options.num_predict, 512);
       assert.equal(request.config.timeout, 120000);
       assert.equal(request.config.headers.Authorization, undefined);
       assert.equal(result.provider, "ollama");
@@ -385,6 +408,56 @@ test("Ollama generates validated lead insights using the configured local model"
       assert.equal(result.suggestedFollowUpMessage, generated.suggestedFollowUpMessage);
     });
   } finally {
+    axios.post = originalPost;
+  }
+});
+
+test("concurrent identical Ollama analyses share one model request", async () => {
+  const originalPost = axios.post;
+  const generated = {
+    score: 82,
+    qualification: "Hot",
+    summary: "Northstar Labs requested a demo and plans to evaluate soon.",
+    strengths: ["A demo request is documented."],
+    weaknesses: ["Confirm the purchasing process."],
+    buyingIntentIndicators: ["The notes mention a demo request."],
+    riskFactors: ["The purchasing process is unknown."],
+    qualificationReasoning: "The demo request supports follow-up; confirm the decision process.",
+    recommendedActions: ["Offer a focused demo."],
+    suggestedFollowUpMessage: "Hi Riya, can we schedule a short demo?",
+    conversionStrategy: "Use the demo to confirm fit and agree on a next step.",
+  };
+  let releaseRequest;
+  const requestGate = new Promise((resolve) => {
+    releaseRequest = resolve;
+  });
+  let upstreamCalls = 0;
+  axios.post = async () => {
+    upstreamCalls += 1;
+    await requestGate;
+    return {
+      data: { model: "qwen2.5:3b", message: { content: JSON.stringify(generated) } },
+    };
+  };
+
+  try {
+    await withEnvironment({
+      OLLAMA_BASE_URL: "http://127.0.0.1:11437",
+      OLLAMA_MODEL: "concurrency-cache-test",
+    }, async () => {
+      const testLead = { ...lead, name: "Concurrent Cache Test", notes: "Unique in-flight cache test." };
+      const first = scoreLead(testLead, "ollama");
+      const second = scoreLead({ ...testLead }, "ollama");
+
+      assert.equal(upstreamCalls, 1);
+      releaseRequest();
+      const [firstResult, secondResult] = await Promise.all([first, second]);
+      assert.equal(firstResult.provider, "ollama");
+      assert.deepEqual(secondResult.recommendedActions, firstResult.recommendedActions);
+      assert.equal(upstreamCalls, 1);
+    });
+  } finally {
+    releaseRequest();
     axios.post = originalPost;
   }
 });
@@ -409,8 +482,11 @@ test("Ollama marks rule-based qualification-gap supplements transparently", asyn
   });
 
   try {
-    await withEnvironment({ OLLAMA_MODEL: "qwen2.5:3b" }, async () => {
-      const result = await scoreLead(lead, "ollama");
+    await withEnvironment({
+      OLLAMA_BASE_URL: "http://127.0.0.1:11439",
+      OLLAMA_MODEL: "qwen2.5:3b",
+    }, async () => {
+      const result = await scoreLead({ ...lead, name: "Ollama Gap Test" }, "ollama");
       assert.equal(result.provider, "ollama");
       assert.equal(result.insightsProvider, "ollama+rule-based");
       assert.equal(result.fallback, false);

@@ -40,7 +40,14 @@ const api = async (path, options = {}) => {
   } catch {
     throw new Error('The server returned invalid JSON. Please try again.')
   }
-  if (!response.ok) throw new Error(body.message || 'Request failed')
+  if (!response.ok) {
+    if (response.status === 401 && token) {
+      localStorage.removeItem('salespilot_token')
+      localStorage.removeItem('salespilot_user')
+      window.dispatchEvent(new Event('salespilot:session-expired'))
+    }
+    throw new Error(body.message || 'Request failed')
+  }
   return body
 }
 
@@ -50,6 +57,7 @@ const Icon = ({ name }) => {
     users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></>,
     chat: <><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 9h8M8 13h5"/></>,
     chart: <><path d="M3 3v18h18"/><path d="m7 16 4-5 4 3 5-7"/></>,
+    calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/></>,
     spark: <><path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z"/></>,
     settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.42 1.42-.06-.06A1.7 1.7 0 0 0 16.44 18a1.7 1.7 0 0 0-1.03 1.55V20h-2v-.45A1.7 1.7 0 0 0 12.38 18"/></>,
     search: <><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></>,
@@ -60,10 +68,10 @@ const Icon = ({ name }) => {
   return <svg viewBox="0 0 24 24" aria-hidden="true">{paths[name]}</svg>
 }
 
-function Login({ onAuthenticated }) {
+function Login({ onAuthenticated, sessionMessage }) {
   const [mode, setMode] = useState('login')
   const [form, setForm] = useState({ name: '', email: '', password: '' })
-  const [error, setError] = useState('')
+  const [error, setError] = useState(sessionMessage || '')
   const [busy, setBusy] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const submit = async (event) => {
@@ -128,6 +136,7 @@ function Sidebar({ active, onChange, user, onLogout }) {
     ['customers', 'Customers', 'users'],
     ['conversations', 'Conversations', 'chat'],
     ['analytics', 'Analytics', 'chart'],
+    ['follow-ups', 'Follow-ups', 'calendar'],
     ['intelligence', 'AI Intelligence', 'spark'],
   ]
   return (
@@ -163,7 +172,7 @@ function Dashboard({ onNavigate }) {
   const retry = () => { setError(''); load() }
   useEffect(() => { load() }, [load])
   if (error) return <PageError message={error} retry={retry} />
-  if (!analytics) return <div className="loading">Loading dashboard...</div>
+  if (!analytics) return <div className="loading" role="status">Loading dashboard...</div>
   const hot = analytics.byQualification?.find((item) => item._id === 'Hot')?.count || 0
   const lost = analytics.byStatus?.find((item) => item._id === 'Lost')?.count || 0
   return (
@@ -174,6 +183,13 @@ function Dashboard({ onNavigate }) {
         <StatCard label="Qualified leads" value={analytics.qualifiedLeads} detail={`${hot} hot leads`} tone="blue" />
         <StatCard label="Converted" value={analytics.convertedLeads} detail={`${analytics.conversionRate}% conversion rate`} tone="green" />
         <StatCard label="Pipeline leads" value={Math.max(0, analytics.totalLeads - analytics.convertedLeads - lost)} detail="Open opportunities" tone="pink" />
+      </section>
+      <section className="follow-up-summary panel">
+        <div>
+          <strong>Follow-up schedule</strong>
+          <p>{analytics.upcomingFollowUps || 0} upcoming · <span>{analytics.overdueFollowUps || 0} overdue</span></p>
+        </div>
+        <button className="secondary-button" type="button" onClick={() => onNavigate('follow-ups')}>Manage follow-ups</button>
       </section>
       <section className="ai-insight-strip">
         <div className="ai-icon"><Icon name="spark" /></div>
@@ -222,8 +238,9 @@ function DistributionList({ data, colors }) {
   return <div className="qualification-list">{entries.map((name) => { const value = data.find((item) => item._id === name)?.count || 0; return <div className="qualification-row" key={name}><div><span style={{ background: colors[name] }} />{name}</div><div className="bar-track"><span style={{ width: `${(value / total) * 100}%`, background: colors[name] }} /></div><strong>{value}</strong></div> })}</div>
 }
 
-function LeadTable({ leads, onOpen, onAnalyze, analyzingId, onDelete }) {
-  return <div className="table-wrap"><table><thead><tr><th>Lead</th><th>Company</th><th>Status</th><th>Qualification</th><th>Score</th><th>Actions</th></tr></thead><tbody>{leads.map((lead) => <tr key={lead._id}><td><button className="lead-name-button" onClick={() => onOpen?.(lead)}><span className="mini-avatar">{lead.name?.charAt(0)}</span><span><strong>{lead.name}</strong><small>{lead.email || lead.phone}</small></span></button></td><td>{lead.company || '-'}</td><td><span className={`status status-${lead.status?.toLowerCase()}`}>{lead.status}</span></td><td><span className={`qualification qualification-${lead.qualification?.toLowerCase()}`}>{lead.qualification}</span></td><td><strong>{lead.score}</strong></td><td>{(onAnalyze || onDelete) && <div className="row-actions">{onAnalyze && <button type="button" onClick={() => onAnalyze(lead)} disabled={Boolean(analyzingId)} title={analyzingId === lead._id ? 'Analyzing lead...' : 'Analyze lead'} aria-label={analyzingId === lead._id ? 'Analyzing lead' : `Analyze ${lead.name}`}><Icon name="spark" /></button>}{onDelete && <button type="button" className="danger" onClick={() => onDelete(lead._id)} title="Delete lead">×</button>}</div>}</td></tr>)}</tbody></table>{leads.length === 0 && <div className="empty-state"><strong>No leads found</strong><p>Create a lead or adjust your filters.</p></div>}</div>
+function LeadTable({ leads, onOpen, onEdit, onAnalyze, analyzingId, deletingId, onDelete }) {
+  const hasActions = onEdit || onAnalyze || onDelete
+  return <div className="table-wrap"><table><thead><tr><th>Lead</th><th>Company</th><th>Status</th><th>Qualification</th><th>Score</th><th>Actions</th></tr></thead><tbody>{leads.map((lead) => <tr key={lead._id}><td><button type="button" className="lead-name-button" onClick={() => (onEdit || onOpen)?.(lead)}><span className="mini-avatar">{lead.name?.charAt(0)}</span><span><strong>{lead.name}</strong><small>{lead.email || lead.phone}</small></span></button></td><td>{lead.company || '-'}</td><td><span className={`status status-${lead.status?.toLowerCase()}`}>{lead.status}</span></td><td><span className={`qualification qualification-${lead.qualification?.toLowerCase()}`}>{lead.qualification}</span></td><td><strong>{lead.score}</strong></td><td>{hasActions && <div className="row-actions">{onEdit && <button type="button" onClick={() => onEdit(lead)} title={`Edit ${lead.name}`} aria-label={`Edit ${lead.name}`}>Edit</button>}{onAnalyze && <button type="button" onClick={() => onAnalyze(lead)} disabled={Boolean(analyzingId || deletingId)} title={analyzingId === lead._id ? 'Analyzing lead...' : 'Analyze lead'} aria-label={analyzingId === lead._id ? 'Analyzing lead' : `Analyze ${lead.name}`}><Icon name="spark" /></button>}{onDelete && <button type="button" className="danger" onClick={() => onDelete(lead)} disabled={Boolean(deletingId)} title={`Delete ${lead.name}`} aria-label={`Delete ${lead.name}`}>×</button>}</div>}</td></tr>)}</tbody></table>{leads.length === 0 && <div className="empty-state"><strong>No leads found</strong><p>Create a lead or adjust your filters.</p></div>}</div>
 }
 
 function IntelligenceResult({ intelligence }) {
@@ -263,30 +280,75 @@ function LeadsPage({ notify }) {
   const [status, setStatus] = useState('')
   const [qualification, setQualification] = useState('')
   const [loading, setLoading] = useState(true)
+  const [refreshKey, setRefreshKey] = useState(0)
   const [showForm, setShowForm] = useState(false)
   const [selected, setSelected] = useState(null)
   const [analyzingId, setAnalyzingId] = useState('')
+  const [deletingId, setDeletingId] = useState('')
+  const [saving, setSaving] = useState(false)
   const [analysis, setAnalysis] = useState(null)
   const [form, setForm] = useState({ name: '', phone: '', email: '', company: '', source: 'Website', status: 'New', notes: '' })
   const [error, setError] = useState('')
-  const load = useCallback(() => {
+  const [loadError, setLoadError] = useState('')
+  const fetchLeads = useCallback((signal) => {
     const params = new URLSearchParams({ limit: '100', sortBy: 'createdAt', sortOrder: 'desc' })
     if (search) params.set('search', search)
     if (status) params.set('status', status)
     if (qualification) params.set('qualification', qualification)
-    api(`/leads?${params}`).then((response) => setLeads(response.data)).catch((requestError) => setError(requestError.message)).finally(() => setLoading(false))
+    return api(`/leads?${params}`, { signal })
   }, [search, status, qualification])
-  useEffect(() => { load() }, [load])
+  const refreshLeads = () => {
+    setError('')
+    setLoadError('')
+    setLoading(true)
+    setRefreshKey((key) => key + 1)
+  }
+  const changeFilter = (setter) => (event) => {
+    setError('')
+    setLoadError('')
+    setLoading(true)
+    setter(event.target.value)
+  }
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchLeads(controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) {
+          setLeads(response.data)
+          setLoadError('')
+        }
+      })
+      .catch((requestError) => {
+        if (!controller.signal.aborted && requestError.name !== 'AbortError') {
+          setLeads([])
+          setLoadError(requestError.message)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [fetchLeads, refreshKey])
   const save = async (event) => {
-    event.preventDefault(); setError('')
+    event.preventDefault(); setError(''); setSaving(true)
     try {
       await api(selected ? `/leads/${selected._id}` : '/leads', { method: selected ? 'PUT' : 'POST', body: JSON.stringify(form) })
       notify(selected ? 'Lead updated' : 'Lead created')
-      setShowForm(false); setSelected(null); setForm({ name: '', phone: '', email: '', company: '', source: 'Website', status: 'New', notes: '' }); load()
+      setShowForm(false); setSelected(null); setForm({ name: '', phone: '', email: '', company: '', source: 'Website', status: 'New', notes: '' }); refreshLeads()
     } catch (requestError) { setError(requestError.message) }
+    finally { setSaving(false) }
   }
-  const edit = (lead) => { setSelected(lead); setForm({ name: lead.name || '', phone: lead.phone || '', email: lead.email || '', company: lead.company || '', source: lead.source || 'Website', status: lead.status || 'New', notes: lead.notes || '' }); setShowForm(true) }
-  const remove = async (id) => { if (!window.confirm('Delete this lead?')) return; try { await api(`/leads/${id}`, { method: 'DELETE' }); notify('Lead deleted'); load() } catch (requestError) { setError(requestError.message) } }
+  const edit = (lead) => { setError(''); setSelected(lead); setForm({ name: lead.name || '', phone: lead.phone || '', email: lead.email || '', company: lead.company || '', source: lead.source || 'Website', status: lead.status || 'New', notes: lead.notes || '' }); setShowForm(true) }
+  const remove = async (lead) => {
+    if (!window.confirm(`Delete "${lead.name}"? This action cannot be undone.`)) return
+    setError(''); setDeletingId(lead._id)
+    try {
+      await api(`/leads/${lead._id}`, { method: 'DELETE' })
+      notify('Lead deleted')
+      refreshLeads()
+    } catch (requestError) { setError(requestError.message) }
+    finally { setDeletingId('') }
+  }
   const analyzeLead = async (lead) => {
     setAnalyzingId(lead._id)
     setError('')
@@ -294,14 +356,54 @@ function LeadsPage({ notify }) {
       const response = await api(`/leads/${lead._id}/intelligence`)
       setAnalysis({ leadName: lead.name, ...response.data })
       notify('Lead analysis complete')
-      load()
+      refreshLeads()
     } catch (requestError) {
       setError(requestError.message)
     } finally {
       setAnalyzingId('')
     }
   }
-  return <div className="page"><PageHeader eyebrow="PIPELINE" title="Leads" action="Add lead" onAction={() => { setSelected(null); setShowForm(true) }} /><article className="panel"><div className="lead-toolbar"><label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search leads..." /></label><div className="filters"><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option>{['New','Contacted','Qualified','Converted','Lost'].map((item) => <option key={item}>{item}</option>)}</select><select value={qualification} onChange={(event) => setQualification(event.target.value)}><option value="">All qualifications</option>{['Cold','Warm','Hot'].map((item) => <option key={item}>{item}</option>)}</select></div></div>{error && <div className="inline-error" role="alert">{error}</div>}{analyzingId && <div className="lead-analysis-loading" role="status">Analyzing lead and preparing recommendations...</div>}{loading ? <div className="loading">Loading leads...</div> : <LeadTable leads={leads} onOpen={edit} onAnalyze={analyzeLead} analyzingId={analyzingId} onDelete={remove} />}</article>{showForm && <Modal title={selected ? 'Edit lead' : 'Add lead'} onClose={() => setShowForm(false)}><form onSubmit={save} className="form-grid"><label>Full name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Phone<input required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label><label>Email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label><label>Company<input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} /></label><label>Source<select value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })}><option>Website</option><option>Referral</option><option>Campaign</option><option>WhatsApp</option><option>Inbound Call</option></select></label><label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>{['New','Contacted','Qualified','Converted','Lost'].map((item) => <option key={item}>{item}</option>)}</select></label><label className="full-field">Notes<textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>{error && <div className="inline-error full-field">{error}</div>}<div className="modal-actions full-field"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" type="submit">{selected ? 'Save changes' : 'Create lead'}</button></div></form></Modal>}{analysis && <Modal title={`${analysis.leadName} analysis`} onClose={() => setAnalysis(null)}><IntelligenceResult intelligence={analysis} /></Modal>}</div>
+  return (
+    <div className="page">
+      <PageHeader eyebrow="PIPELINE" title="Leads" action="Add lead" onAction={() => { setError(''); setSelected(null); setForm({ name: '', phone: '', email: '', company: '', source: 'Website', status: 'New', notes: '' }); setShowForm(true) }} />
+      <article className="panel">
+        <div className="lead-toolbar">
+          <label className="search-box"><Icon name="search" /><input value={search} onChange={changeFilter(setSearch)} placeholder="Search leads..." /></label>
+          <div className="filters">
+            <select value={status} onChange={changeFilter(setStatus)} aria-label="Filter leads by status">
+              <option value="">All statuses</option>{['New', 'Contacted', 'Qualified', 'Converted', 'Lost'].map((item) => <option key={item}>{item}</option>)}
+            </select>
+            <select value={qualification} onChange={changeFilter(setQualification)} aria-label="Filter leads by qualification">
+              <option value="">All qualifications</option>{['Hot', 'Warm', 'Cold'].map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div>
+        </div>
+        {error && <div className="inline-error" role="alert">{error}</div>}
+        {loadError && <div className="inline-error" role="alert">{loadError}<button type="button" className="secondary-button" onClick={refreshLeads}>Retry</button></div>}
+        {analyzingId && <div className="lead-analysis-loading" role="status">Analyzing with local AI. You can navigate away; results are saved when analysis completes.</div>}
+        {loading
+          ? <div className="loading" role="status">Loading leads...</div>
+          : !loadError && <LeadTable leads={leads} onEdit={edit} onAnalyze={analyzeLead} analyzingId={analyzingId} deletingId={deletingId} onDelete={remove} />}
+      </article>
+      {showForm && <Modal title={selected ? 'Edit lead' : 'Add lead'} onClose={() => setShowForm(false)}>
+        <form onSubmit={save} className="form-grid">
+          <label>Full name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+          <label>Phone<input required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
+          <label>Email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
+          <label>Company<input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} /></label>
+          <label>Source<select value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })}><option>Website</option><option>Referral</option><option>Campaign</option><option>WhatsApp</option><option>Inbound Call</option></select></label>
+          <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>{['New', 'Contacted', 'Qualified', 'Converted', 'Lost'].map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label className="full-field">Notes<textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
+          {error && <div className="inline-error full-field" role="alert">{error}</div>}
+          <div className="modal-actions full-field">
+            <button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button>
+            <button className="primary-button" type="submit" disabled={saving}>{saving ? 'Saving...' : selected ? 'Save changes' : 'Create lead'}</button>
+          </div>
+        </form>
+      </Modal>}
+      {analysis && <Modal title={`${analysis.leadName} analysis`} onClose={() => setAnalysis(null)}><IntelligenceResult intelligence={analysis} /></Modal>}
+    </div>
+  )
 }
 
 function Modal({ title, onClose, children }) {
@@ -358,6 +460,232 @@ function ConversationsPage({ notify }) {
   return <div className="page"><PageHeader eyebrow="COMMUNICATION" title="Conversations" /><div className="conversation-layout"><aside className="conversation-list panel">{conversations.map((conversation) => { const last = conversation.messages?.at(-1); return <button key={conversation._id} className={selected?._id === conversation._id ? 'conversation-row active' : 'conversation-row'} onClick={() => setSelected(conversation)}><span className="conversation-avatar">{conversation.customer?.name?.charAt(0) || '+'}</span><span><strong>{conversation.customer?.name || conversation.customer?.phone}</strong><small>{last?.text || 'No messages yet'}</small></span></button> })}{conversations.length === 0 && <div className="empty-state"><strong>No conversations</strong><p>Incoming webhook messages will appear here.</p></div>}</aside><section className="conversation-detail panel">{selected ? <><div className="conversation-detail-header"><div><strong>{selected.customer?.name || selected.customer?.phone}</strong><p>{selected.customer?.phone}</p></div><select value={selected.status || 'active'} onChange={(event) => updateStatus(event.target.value)}><option>active</option><option>pending</option><option>closed</option></select></div><div className="message-list">{selected.messages?.map((message, index) => <div key={`${message.externalId || index}`} className={`message ${message.direction}`}><p>{message.text}</p><small>{message.status} · {message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</small></div>)}</div><form className="message-form" onSubmit={send}><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Write a message..." /><button className="primary-button" type="submit">Send</button></form></> : <div className="empty-state"><strong>Select a conversation</strong><p>Choose a conversation to view message history.</p></div>}</section></div>{error && <div className="inline-error">{error}</div>}</div>
 }
 
+const toLocalDateTimeInput = (date) => {
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+  return localDate.toISOString().slice(0, 16)
+}
+
+const createFollowUpForm = (leadId = '') => ({
+  leadId,
+  title: '',
+  notes: '',
+  dueAt: toLocalDateTimeInput(new Date(Date.now() + 60 * 60 * 1000)),
+  status: 'Pending',
+})
+
+function FollowUpsPage({ notify }) {
+  const [leads, setLeads] = useState([])
+  const [followUps, setFollowUps] = useState([])
+  const [view, setView] = useState('upcoming')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [showForm, setShowForm] = useState(false)
+  const [selected, setSelected] = useState(null)
+  const [form, setForm] = useState(createFollowUpForm)
+  const [formError, setFormError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const params = new URLSearchParams({ view })
+    Promise.all([
+      api('/leads?limit=100&sortBy=name&sortOrder=asc', { signal: controller.signal }),
+      api(`/follow-ups?${params}`, { signal: controller.signal }),
+    ])
+      .then(([leadResponse, followUpResponse]) => {
+        if (!controller.signal.aborted) {
+          setLeads(leadResponse.data)
+          setFollowUps(followUpResponse.data)
+          setError('')
+        }
+      })
+      .catch((requestError) => {
+        if (!controller.signal.aborted && requestError.name !== 'AbortError') {
+          setError(requestError.message)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [view, refreshKey])
+
+  const refresh = () => {
+    setError('')
+    setLoading(true)
+    setRefreshKey((key) => key + 1)
+  }
+
+  const openCreateForm = () => {
+    setSelected(null)
+    setForm(createFollowUpForm())
+    setFormError('')
+    setShowForm(true)
+  }
+
+  const openEditForm = (followUp) => {
+    setSelected(followUp)
+    setForm({
+      leadId: followUp.lead?._id || '',
+      title: followUp.title || '',
+      notes: followUp.notes || '',
+      dueAt: toLocalDateTimeInput(new Date(followUp.dueAt)),
+      status: followUp.status === 'Completed' ? 'Completed' : 'Pending',
+    })
+    setFormError('')
+    setShowForm(true)
+  }
+
+  const save = async (event) => {
+    event.preventDefault()
+    setFormError('')
+    setSaving(true)
+    try {
+      const dueAt = new Date(form.dueAt)
+      if (Number.isNaN(dueAt.getTime())) throw new Error('Choose a valid follow-up date and time.')
+      const payload = { ...form, dueAt: dueAt.toISOString() }
+      await api(selected ? `/follow-ups/${selected._id}` : '/follow-ups', {
+        method: selected ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      })
+      notify(selected ? 'Follow-up updated' : 'Follow-up scheduled')
+      setShowForm(false)
+      setLoading(true)
+      setRefreshKey((key) => key + 1)
+    } catch (requestError) {
+      setFormError(requestError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const remove = async (followUp) => {
+    if (!window.confirm(`Delete "${followUp.title}"? It will be removed from follow-up history.`)) return
+    setError('')
+    setDeletingId(followUp._id)
+    try {
+      await api(`/follow-ups/${followUp._id}`, { method: 'DELETE' })
+      notify('Follow-up deleted')
+      setLoading(true)
+      setRefreshKey((key) => key + 1)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setDeletingId('')
+    }
+  }
+
+  const startCreate = () => {
+    if (leads.length) openCreateForm()
+  }
+
+  return (
+    <div className="page">
+      <PageHeader eyebrow="SCHEDULE" title="Follow-ups" action={leads.length ? 'Schedule follow-up' : undefined} onAction={startCreate} />
+      <p className="follow-up-hint">Overdue is based on the due date. Completed follow-ups stay in History until deleted.</p>
+      {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={refresh}>Retry</button></div>}
+      {!loading && !error && !leads.length && (
+        <div className="panel empty-state">
+          <strong>No leads available</strong>
+          <p>Create a lead before scheduling a follow-up.</p>
+        </div>
+      )}
+      <article className="panel follow-up-panel">
+        <div className="follow-up-tabs" role="tablist" aria-label="Follow-up views">
+          {[
+            ['upcoming', 'Upcoming'],
+            ['overdue', 'Overdue'],
+            ['history', 'History'],
+          ].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={view === value}
+              className={view === value ? 'follow-up-tab active' : 'follow-up-tab'}
+              onClick={() => {
+                setError('')
+                setLoading(true)
+                setView(value)
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {loading
+          ? <div className="loading" role="status">Loading follow-ups...</div>
+          : error
+            ? <div className="empty-state"><strong>Follow-ups unavailable</strong><p>Retry to load your schedule.</p></div>
+            : followUps.length === 0
+              ? <div className="empty-state">
+                <strong>{view === 'upcoming' ? 'No upcoming follow-ups' : view === 'overdue' ? 'No overdue follow-ups' : 'No completed follow-ups yet'}</strong>
+                <p>{view === 'history' ? 'Completed follow-ups will be retained here.' : 'Schedule a follow-up for a lead to see it here.'}</p>
+              </div>
+              : <div className="table-wrap">
+                <table className="follow-up-table">
+                  <thead><tr><th>Lead</th><th>Follow-up</th><th>Due</th><th>Status</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {followUps.map((followUp) => (
+                      <tr key={followUp._id}>
+                        <td>{followUp.lead?.name || 'Lead unavailable'}</td>
+                        <td><strong>{followUp.title}</strong>{followUp.notes && <small className="follow-up-notes">{followUp.notes}</small>}</td>
+                        <td>{new Date(followUp.dueAt).toLocaleString()}</td>
+                        <td><span className={`status status-${followUp.status.toLowerCase()}`}>{followUp.status}</span></td>
+                        <td>
+                          <div className="row-actions">
+                            <button type="button" onClick={() => openEditForm(followUp)} aria-label={`Edit ${followUp.title}`}>Edit</button>
+                            <button
+                              type="button"
+                              className="danger"
+                              disabled={deletingId === followUp._id}
+                              onClick={() => remove(followUp)}
+                              aria-label={`Delete ${followUp.title}`}
+                            >×</button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>}
+      </article>
+      {showForm && <Modal title={selected ? 'Edit follow-up' : 'Schedule follow-up'} onClose={() => setShowForm(false)}>
+        <form onSubmit={save} className="form-grid">
+          <label className="full-field">Lead
+            <select required value={form.leadId} onChange={(event) => setForm({ ...form, leadId: event.target.value })}>
+              <option value="">Select a lead</option>
+              {leads.map((lead) => <option key={lead._id} value={lead._id}>{lead.name}{lead.company ? ` — ${lead.company}` : ''}</option>)}
+            </select>
+          </label>
+          <label className="full-field">Follow-up
+            <input required maxLength={160} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
+          </label>
+          <label className="full-field">Date and time
+            <input required type="datetime-local" value={form.dueAt} onChange={(event) => setForm({ ...form, dueAt: event.target.value })} />
+          </label>
+          <label>Status
+            <select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
+              <option>Pending</option>
+              <option>Completed</option>
+            </select>
+          </label>
+          <label className="full-field">Notes
+            <textarea maxLength={2000} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+          </label>
+          {formError && <div className="inline-error full-field" role="alert">{formError}</div>}
+          <div className="modal-actions full-field">
+            <button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button>
+            <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Saving...' : selected ? 'Save changes' : 'Schedule follow-up'}</button>
+          </div>
+        </form>
+      </Modal>}
+    </div>
+  )
+}
+
 function IntelligencePage({ notify }) {
   const [leads, setLeads] = useState([])
   const [selectedId, setSelectedId] = useState('')
@@ -376,16 +704,118 @@ function IntelligencePage({ notify }) {
     setLoading(true); setError(''); setIntelligence(null)
     try { const response = await api(`/leads/${selectedId}/intelligence`); setIntelligence(response.data); notify('Lead analysis complete') } catch (requestError) { setError(requestError.message) } finally { setLoading(false) }
   }
-  return <div className="page"><PageHeader eyebrow="LEAD INTELLIGENCE" title="Lead analysis" /><article className="panel intelligence-panel"><div className="intelligence-controls"><label>Select lead<select value={selectedId} disabled={leadsLoading} onChange={(event) => { setSelectedId(event.target.value); setIntelligence(null); setError('') }}><option value="">{leadsLoading ? 'Loading leads...' : 'Choose a lead'}</option>{leads.map((lead) => <option key={lead._id} value={lead._id}>{lead.name} — {lead.company || 'No company'}</option>)}</select></label><button type="button" className="primary-button" onClick={analyze} disabled={!selectedId || loading || leadsLoading}><Icon name="spark" />{loading ? 'Analyzing...' : 'Analyze lead'}</button></div>{error && <div className="inline-error" role="alert">{error}</div>}{loading ? <div className="loading" role="status">Analyzing lead details and preparing recommendations...</div> : intelligence ? <IntelligenceResult intelligence={intelligence} /> : <div className="empty-state"><strong>{leadsLoading ? 'Loading leads' : leads.length ? 'Ready for analysis' : 'No leads available'}</strong><p>{leadsLoading ? 'Fetching your lead records...' : leads.length ? 'Select a lead to see its qualification, risks, and next-step recommendations.' : 'Create a lead first, then return to run its analysis.'}</p></div>}</article></div>
+  return <div className="page"><PageHeader eyebrow="LEAD INTELLIGENCE" title="Lead analysis" /><article className="panel intelligence-panel"><div className="intelligence-controls"><label>Select lead<select value={selectedId} disabled={leadsLoading} onChange={(event) => { setSelectedId(event.target.value); setIntelligence(null); setError('') }}><option value="">{leadsLoading ? 'Loading leads...' : 'Choose a lead'}</option>{leads.map((lead) => <option key={lead._id} value={lead._id}>{lead.name} — {lead.company || 'No company'}</option>)}</select></label><button type="button" className="primary-button" onClick={analyze} disabled={!selectedId || loading || leadsLoading}><Icon name="spark" />{loading ? 'Analyzing...' : 'Analyze lead'}</button></div>{error && <div className="inline-error" role="alert">{error}</div>}{loading ? <div className="loading" role="status">Analyzing with local AI. You can navigate away; results are saved when analysis completes.</div> : intelligence ? <IntelligenceResult intelligence={intelligence} /> : <div className="empty-state"><strong>{leadsLoading ? 'Loading leads' : leads.length ? 'Ready for analysis' : 'No leads available'}</strong><p>{leadsLoading ? 'Fetching your lead records...' : leads.length ? 'Select a lead to see its qualification, risks, and next-step recommendations.' : 'Create a lead first, then return to run its analysis.'}</p></div>}</article></div>
+}
+
+const getDefaultAnalyticsRange = () => {
+  const endDate = new Date().toISOString().slice(0, 10)
+  const start = new Date(`${endDate}T00:00:00.000Z`)
+  start.setUTCDate(start.getUTCDate() - 29)
+  return { startDate: start.toISOString().slice(0, 10), endDate }
 }
 
 function AnalyticsPage() {
   const [analytics, setAnalytics] = useState(null)
+  const [dateInputs, setDateInputs] = useState(getDefaultAnalyticsRange)
+  const [dateRange, setDateRange] = useState(getDefaultAnalyticsRange)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  useEffect(() => { api('/analytics/dashboard').then((response) => setAnalytics(response.data)).catch((requestError) => setError(requestError.message)) }, [])
-  if (error) return <PageError message={error} />
-  if (!analytics) return <div className="loading">Loading analytics...</div>
-  return <div className="page"><PageHeader eyebrow="REPORTS" title="Analytics" /><section className="stats-grid"><StatCard label="Total leads" value={analytics.totalLeads} tone="purple" /><StatCard label="Qualified leads" value={analytics.qualifiedLeads} tone="blue" /><StatCard label="Converted leads" value={analytics.convertedLeads} tone="green" /><StatCard label="Conversion rate" value={`${analytics.conversionRate}%`} tone="pink" /></section><section className="dashboard-grid"><article className="panel chart-panel"><PanelHeader title="Lead trend" subtitle="Last 30 days" /><TrendChart data={analytics.trends || []} /></article><article className="panel"><PanelHeader title="Status distribution" subtitle="Current pipeline" /><DistributionList data={analytics.byStatus || []} colors={{ New:'#7b72ec',Contacted:'#4c82c8',Qualified:'#4e9c75',Converted:'#d7a53b',Lost:'#ef4e67' }} /></article></section><section className="dashboard-grid"><article className="panel"><PanelHeader title="Lead sources" subtitle="Actual acquisition sources" /><DistributionList data={analytics.bySource || []} colors={Object.fromEntries((analytics.bySource || []).map((item, index) => [item._id || 'Unknown', ['#6558d9','#4c82c8','#4e9c75','#ef4e67','#f5a43b'][index % 5]]))} /></article><article className="panel"><PanelHeader title="Qualification" subtitle="Actual quality distribution" /><DistributionList data={analytics.byQualification || []} colors={{ Hot:'#ef4e67',Warm:'#f5a43b',Cold:'#7b72ec' }} /></article></section></div>
+  const [rangeError, setRangeError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const params = new URLSearchParams(dateRange)
+    api(`/analytics/dashboard?${params}`, { signal: controller.signal })
+      .then((response) => {
+        if (!controller.signal.aborted) setAnalytics(response.data)
+      })
+      .catch((requestError) => {
+        if (!controller.signal.aborted && requestError.name !== 'AbortError') {
+          setError(requestError.message)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [dateRange, refreshKey])
+
+  const applyRange = (event) => {
+    event.preventDefault()
+    if (!dateInputs.startDate || !dateInputs.endDate || dateInputs.startDate > dateInputs.endDate) {
+      setRangeError('Choose a valid date range with the start date on or before the end date.')
+      return
+    }
+    setRangeError('')
+    setError('')
+    setLoading(true)
+    setDateRange({ ...dateInputs })
+    setRefreshKey((key) => key + 1)
+  }
+
+  const retry = () => {
+    setError('')
+    setLoading(true)
+    setRefreshKey((key) => key + 1)
+  }
+
+  return (
+    <div className="page">
+      <PageHeader eyebrow="REPORTS" title="Analytics" />
+      <form className="analytics-filter panel" onSubmit={applyRange}>
+        <div className="analytics-date-fields">
+          <label>
+            From
+            <input
+              type="date"
+              value={dateInputs.startDate}
+              max={dateInputs.endDate}
+              onChange={(event) => setDateInputs((current) => ({ ...current, startDate: event.target.value }))}
+              required
+            />
+          </label>
+          <label>
+            To
+            <input
+              type="date"
+              value={dateInputs.endDate}
+              min={dateInputs.startDate}
+              onChange={(event) => setDateInputs((current) => ({ ...current, endDate: event.target.value }))}
+              required
+            />
+          </label>
+          <button className="secondary-button" type="submit" disabled={loading}>Apply range</button>
+        </div>
+        <p>Metrics use lead creation dates in UTC. Select up to 10 years.</p>
+      </form>
+      {rangeError && <div className="inline-error" role="alert">{rangeError}</div>}
+      {loading
+        ? <div className="loading" role="status">Loading analytics...</div>
+        : error
+          ? <div className="empty-state error-state" role="alert"><strong>Unable to load analytics</strong><p>{error}</p><button className="secondary-button" type="button" onClick={retry}>Retry</button></div>
+          : analytics && <>
+            <section className="stats-grid">
+              <StatCard label="Leads created in range" value={analytics.totalLeads} tone="purple" />
+              <StatCard label="Qualified leads" value={analytics.qualifiedLeads} tone="blue" />
+              <StatCard label="Converted leads" value={analytics.convertedLeads} tone="green" />
+              <StatCard label="Conversion rate" value={`${analytics.conversionRate}%`} tone="pink" />
+            </section>
+            {analytics.totalLeads === 0
+              ? <div className="panel empty-state"><strong>No leads in this date range</strong><p>Choose a wider range or create a lead to see analytics.</p></div>
+              : <>
+                <section className="dashboard-grid">
+                  <article className="panel chart-panel"><PanelHeader title="Lead activity" subtitle={`Daily creations · ${dateRange.startDate} to ${dateRange.endDate} UTC`} /><TrendChart data={analytics.trends || []} /></article>
+                  <article className="panel"><PanelHeader title="Status distribution" subtitle="Current status of leads created in range" /><DistributionList data={analytics.byStatus || []} colors={{ New: '#7b72ec', Contacted: '#4c82c8', Qualified: '#4e9c75', Converted: '#d7a53b', Lost: '#ef4e67' }} /></article>
+                </section>
+                <section className="dashboard-grid">
+                  <article className="panel"><PanelHeader title="Lead sources" subtitle="Acquisition sources in range" /><DistributionList data={analytics.bySource || []} colors={Object.fromEntries((analytics.bySource || []).map((item, index) => [item._id || 'Unknown', ['#6558d9', '#4c82c8', '#4e9c75', '#ef4e67', '#f5a43b'][index % 5]]))} /></article>
+                  <article className="panel"><PanelHeader title="Qualification" subtitle="Hot, warm, and cold leads in range" /><DistributionList data={analytics.byQualification || []} colors={{ Hot: '#ef4e67', Warm: '#f5a43b', Cold: '#7b72ec' }} /></article>
+                </section>
+              </>}
+          </>}
+    </div>
+  )
 }
 
 function SettingsPage({ user, notify }) {
@@ -410,16 +840,28 @@ export default function App() {
   const [tokenState, setTokenState] = useState(localStorage.getItem('salespilot_token'))
   const [active, setActive] = useState('dashboard')
   const [toast, setToast] = useState('')
+  const [sessionMessage, setSessionMessage] = useState('')
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setUser(null)
+      setTokenState(null)
+      setActive('dashboard')
+      setSessionMessage('Your session expired. Please sign in again.')
+    }
+    window.addEventListener('salespilot:session-expired', handleSessionExpired)
+    return () => window.removeEventListener('salespilot:session-expired', handleSessionExpired)
+  }, [])
   const notify = (message) => setToast(message)
   const navigate = (page) => { setActive(page); window.scrollTo({ top: 0, behavior: 'smooth' }) }
-  const logout = () => { localStorage.removeItem('salespilot_token'); localStorage.removeItem('salespilot_user'); setUser(null); setTokenState(null); setActive('dashboard') }
-  if (!user || !tokenState) return <><Login onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(localStorage.getItem('salespilot_token')) }} /><Toast message={toast} onClose={() => setToast('')} /></>
+  const logout = () => { localStorage.removeItem('salespilot_token'); localStorage.removeItem('salespilot_user'); setUser(null); setTokenState(null); setActive('dashboard'); setSessionMessage('') }
+  if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(localStorage.getItem('salespilot_token')); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
   let page
   if (active === 'leads') page = <LeadsPage notify={notify} />
   else if (active === 'customers') page = <CustomersPage notify={notify} />
   else if (active === 'conversations') page = <ConversationsPage notify={notify} />
   else if (active === 'intelligence') page = <IntelligencePage notify={notify} />
   else if (active === 'analytics') page = <AnalyticsPage />
+  else if (active === 'follow-ups') page = <FollowUpsPage notify={notify} />
   else if (active === 'settings' || active === 'profile') page = <ProfilePage user={user} notify={notify} />
   else page = <Dashboard onNavigate={navigate} />
   return <div className="app-shell"><Sidebar active={active} onChange={navigate} user={user} onLogout={logout} /><main className="main-content">{page}</main><Toast message={toast} onClose={() => setToast('')} /></div>

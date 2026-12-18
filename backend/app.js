@@ -60,6 +60,7 @@ if (process.env.RATE_LIMIT_ENABLED !== "false") {
 
 const leadRoutes = require("./routes/leadRoutes");
 const analyticsRoutes = require("./routes/analyticsRoutes");
+const followUpRoutes = require("./routes/followUpRoutes");
 const kippsRoutes = require("./routes/kippsRoutes");
 const whatsappRoutes = require("./routes/whatsappRoutes");
 const authRoutes = require("./routes/authRoutes");
@@ -85,6 +86,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/leads", apiAuth, leadRoutes);
+app.use("/api/follow-ups", apiAuth, followUpRoutes);
 app.use("/api/analytics", apiAuth, analyticsRoutes);
 app.use("/api/kipps", apiAuth, kippsRoutes);
 app.use("/api/whatsapp", whatsappRoutes);

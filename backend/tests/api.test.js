@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const jwt = require("jsonwebtoken");
 
 process.env.NODE_ENV = "test";
 process.env.RATE_LIMIT_ENABLED = "false";
@@ -12,6 +13,7 @@ const mongoose = require("mongoose");
 const connectDB = require("../config/db");
 const app = require("../app");
 const Lead = require("../models/Lead");
+const FollowUp = require("../models/FollowUp");
 const Customer = require("../models/Customer");
 const Conversation = require("../models/Conversation");
 const User = require("../models/User");
@@ -26,6 +28,7 @@ const testLeadEmails = [
   "intelligence@salespilot-test.invalid",
   "browserlead@salespilot-test.invalid",
   "e2elead@salespilot-test.invalid",
+  "followup@salespilot-test.invalid",
 ];
 const testUserEmails = [
   "integration@salespilot-test.invalid",
@@ -34,11 +37,13 @@ const testUserEmails = [
 ];
 
 const clearTestFixtures = async () => {
+  const testLeads = await Lead.find({ email: { $in: testLeadEmails } }).select("_id");
   const customers = await Customer.find({ phone: { $in: testCustomerPhones } }).select("_id");
   await Conversation.deleteMany({
     customer: { $in: customers.map((customer) => customer._id) },
   });
   await Promise.all([
+    FollowUp.deleteMany({ lead: { $in: testLeads.map((lead) => lead._id) } }),
     Lead.deleteMany({ email: { $in: testLeadEmails } }),
     Customer.deleteMany({ phone: { $in: testCustomerPhones } }),
     User.deleteMany({ email: { $in: testUserEmails } }),
@@ -123,11 +128,40 @@ test("health, lead CRUD, scoring, qualification, search, and analytics work", as
   assert.equal(listed.status, 200);
   assert.equal(listed.body.pagination.total >= 1, true);
 
+  const emailSearch = await http("/api/leads?search=lead%40salespilot-test.invalid");
+  assert.equal(emailSearch.status, 200);
+  assert.deepEqual(emailSearch.body.data.map((lead) => lead._id), [leadId]);
+
+  const companySearch = await http("/api/leads?search=Test%20Company");
+  assert.equal(companySearch.status, 200);
+  assert.deepEqual(companySearch.body.data.map((lead) => lead._id), [leadId]);
+
+  const analyticsBeforeUpdate = await http("/api/analytics/dashboard");
+  assert.equal(analyticsBeforeUpdate.status, 200);
+
   const updated = await http(`/api/leads/${leadId}`, {
     method: "PUT",
-    body: JSON.stringify({ status: "Qualified" }),
+    body: JSON.stringify({ name: "Test Lead Updated", status: "Qualified" }),
   });
   assert.equal(updated.status, 200);
+  assert.equal(updated.body.data.name, "Test Lead Updated");
+
+  const persisted = await http(`/api/leads/${leadId}`);
+  assert.equal(persisted.status, 200);
+  assert.equal(persisted.body.data.status, "Qualified");
+  assert.equal(persisted.body.data.name, "Test Lead Updated");
+
+  const statusFilter = await http(
+    "/api/leads?status=Qualified&search=lead%40salespilot-test.invalid"
+  );
+  assert.equal(statusFilter.status, 200);
+  assert.deepEqual(statusFilter.body.data.map((lead) => lead._id), [leadId]);
+
+  const qualificationFilter = await http(
+    `/api/leads?qualification=${encodeURIComponent(qualified.body.data.lead.qualification)}&search=lead%40salespilot-test.invalid`
+  );
+  assert.equal(qualificationFilter.status, 200);
+  assert.deepEqual(qualificationFilter.body.data.map((lead) => lead._id), [leadId]);
 
   const analytics = await http("/api/analytics/dashboard");
   assert.equal(analytics.status, 200);
@@ -136,9 +170,164 @@ test("health, lead CRUD, scoring, qualification, search, and analytics work", as
   assert.equal(analytics.body.data.conversionRate, 0);
   assert.equal(analytics.body.data.trends.length, 30);
   assert.equal(analytics.body.data.trends.reduce((sum, day) => sum + day.count, 0), 1);
+  assert.equal(
+    analytics.body.data.qualifiedLeads,
+    analyticsBeforeUpdate.body.data.qualifiedLeads + 1
+  );
+
+  const converted = await http(`/api/leads/${leadId}`, {
+    method: "PUT",
+    body: JSON.stringify({ status: "Converted" }),
+  });
+  assert.equal(converted.status, 200);
+  const analyticsAfterConversion = await http("/api/analytics/dashboard");
+  assert.equal(
+    analyticsAfterConversion.body.data.convertedLeads,
+    analytics.body.data.convertedLeads + 1
+  );
+  assert.equal(
+    analyticsAfterConversion.body.data.conversionRate,
+    Number(
+      (
+        (analyticsAfterConversion.body.data.convertedLeads /
+          analyticsAfterConversion.body.data.totalLeads) *
+        100
+      ).toFixed(2)
+    )
+  );
 
   const removed = await http(`/api/leads/${leadId}`, { method: "DELETE" });
   assert.equal(removed.status, 200);
+  const afterDelete = await http("/api/leads?search=lead%40salespilot-test.invalid");
+  assert.equal(afterDelete.status, 200);
+  assert.equal(afterDelete.body.pagination.total, 0);
+  const analyticsAfterDelete = await http("/api/analytics/dashboard");
+  assert.equal(
+    analyticsAfterDelete.body.data.totalLeads,
+    analyticsAfterConversion.body.data.totalLeads - 1
+  );
+  assert.equal(
+    analyticsAfterDelete.body.data.convertedLeads,
+    analyticsAfterConversion.body.data.convertedLeads - 1
+  );
+  assert.equal(
+    analyticsAfterDelete.body.data.trends.reduce((sum, day) => sum + day.count, 0),
+    analyticsAfterConversion.body.data.trends.reduce((sum, day) => sum + day.count, 0) - 1
+  );
+});
+
+test("follow-ups persist, transition to history, filter by due status, and update dashboard counts", async () => {
+  const leadResponse = await http("/api/leads", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Follow-up Test Lead",
+      email: "followup@salespilot-test.invalid",
+      phone: "+15550000006",
+      company: "Follow-up Test Company",
+      source: "Referral",
+    }),
+  });
+  assert.equal(leadResponse.status, 201);
+  const leadId = leadResponse.body.data._id;
+  const before = await http("/api/analytics/dashboard");
+  assert.equal(before.status, 200);
+
+  const dueAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const created = await http("/api/follow-ups", {
+    method: "POST",
+    body: JSON.stringify({
+      leadId,
+      title: "Call about the demo",
+      notes: "Ask about the evaluation timeline.",
+      dueAt,
+    }),
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.data.status, "Pending");
+  const followUpId = created.body.data._id;
+
+  const updatedDueAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+  const updated = await http(`/api/follow-ups/${followUpId}`, {
+    method: "PUT",
+    body: JSON.stringify({ title: "Confirm the demo time", dueAt: updatedDueAt }),
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.data.title, "Confirm the demo time");
+  assert.equal(new Date(updated.body.data.dueAt).toISOString(), updatedDueAt);
+
+  const upcoming = await http(`/api/follow-ups?view=upcoming&leadId=${leadId}`);
+  assert.equal(upcoming.status, 200);
+  assert.equal(upcoming.body.data.length, 1);
+  assert.equal(upcoming.body.data[0]._id, followUpId);
+  assert.equal(upcoming.body.data[0].lead.name, "Follow-up Test Lead");
+
+  const overdueCreated = await http("/api/follow-ups", {
+    method: "POST",
+    body: JSON.stringify({
+      leadId,
+      title: "Review the previous quote",
+      dueAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    }),
+  });
+  assert.equal(overdueCreated.status, 201);
+  const overdueId = overdueCreated.body.data._id;
+  assert.equal(overdueCreated.body.data.status, "Overdue");
+
+  const overdue = await http(`/api/follow-ups?view=overdue&leadId=${leadId}`);
+  assert.equal(overdue.status, 200);
+  assert.deepEqual(overdue.body.data.map((item) => item._id), [overdueId]);
+  assert.equal(overdue.body.data[0].status, "Overdue");
+
+  const withPendingFollowUps = await http("/api/analytics/dashboard");
+  assert.equal(
+    withPendingFollowUps.body.data.upcomingFollowUps,
+    before.body.data.upcomingFollowUps + 1
+  );
+  assert.equal(
+    withPendingFollowUps.body.data.overdueFollowUps,
+    before.body.data.overdueFollowUps + 1
+  );
+
+  const completed = await http(`/api/follow-ups/${followUpId}`, {
+    method: "PUT",
+    body: JSON.stringify({ status: "Completed" }),
+  });
+  assert.equal(completed.status, 200);
+  assert.equal(completed.body.data.status, "Completed");
+  assert.ok(completed.body.data.completedAt);
+  const history = await http(`/api/follow-ups?view=history&leadId=${leadId}`);
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.body.data.map((item) => item._id), [followUpId]);
+
+  const afterCompletion = await http("/api/analytics/dashboard");
+  assert.equal(
+    afterCompletion.body.data.upcomingFollowUps,
+    before.body.data.upcomingFollowUps
+  );
+  assert.equal(
+    afterCompletion.body.data.overdueFollowUps,
+    before.body.data.overdueFollowUps + 1
+  );
+
+  const deletedOverdue = await http(`/api/follow-ups/${overdueId}`, { method: "DELETE" });
+  assert.equal(deletedOverdue.status, 200);
+  const deletedCompleted = await http(`/api/follow-ups/${followUpId}`, { method: "DELETE" });
+  assert.equal(deletedCompleted.status, 200);
+  const emptyHistory = await http(`/api/follow-ups?view=history&leadId=${leadId}`);
+  assert.deepEqual(emptyHistory.body.data, []);
+
+  const afterDelete = await http("/api/analytics/dashboard");
+  assert.equal(
+    afterDelete.body.data.upcomingFollowUps,
+    before.body.data.upcomingFollowUps
+  );
+  assert.equal(
+    afterDelete.body.data.overdueFollowUps,
+    before.body.data.overdueFollowUps
+  );
+
+  const deletedLead = await http(`/api/leads/${leadId}`, { method: "DELETE" });
+  assert.equal(deletedLead.status, 200);
 });
 
 test("validation and not-found responses are centralized", async () => {
@@ -334,6 +523,33 @@ test("authentication, protected customer CRUD, and lead intelligence work", asyn
   const me = await http("/api/auth/me");
   assert.equal(me.status, 200);
   assert.equal(me.body.data.email, "integration@salespilot-test.invalid");
+
+  const dashboard = await http("/api/analytics/dashboard", {
+    headers: { "x-api-key": "", Authorization: `Bearer ${authToken}` },
+  });
+  assert.equal(dashboard.status, 200);
+
+  const expiredToken = jwt.sign(
+    { sub: "000000000000000000000000" },
+    process.env.JWT_SECRET,
+    { expiresIn: "-1s" }
+  );
+  const expiredDashboard = await http("/api/analytics/dashboard", {
+    headers: { "x-api-key": "", Authorization: `Bearer ${expiredToken}` },
+  });
+  assert.equal(expiredDashboard.status, 401);
+  assert.equal(expiredDashboard.body.message, "Invalid or expired authentication token");
+
+  const oldSecretToken = jwt.sign(
+    { sub: "000000000000000000000000" },
+    "previous-integration-test-secret",
+    { expiresIn: "1h" }
+  );
+  const oldSecretDashboard = await http("/api/analytics/dashboard", {
+    headers: { "x-api-key": "", Authorization: `Bearer ${oldSecretToken}` },
+  });
+  assert.equal(oldSecretDashboard.status, 401);
+  assert.equal(oldSecretDashboard.body.message, "Invalid or expired authentication token");
 
   const created = await http("/api/customers", {
     method: "POST",
