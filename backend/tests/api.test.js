@@ -24,16 +24,16 @@ let authToken;
 let databaseConnected = false;
 const testCustomerPhones = ["+15550000002", "+15550000003"];
 const testLeadEmails = [
-  "lead@salespilot-test.invalid",
-  "intelligence@salespilot-test.invalid",
-  "browserlead@salespilot-test.invalid",
-  "e2elead@salespilot-test.invalid",
-  "followup@salespilot-test.invalid",
+  "lead@dealpulse-test.invalid",
+  "intelligence@dealpulse-test.invalid",
+  "browserlead@dealpulse-test.invalid",
+  "e2elead@dealpulse-test.invalid",
+  "followup@dealpulse-test.invalid",
 ];
 const testUserEmails = [
-  "integration@salespilot-test.invalid",
-  "browser-flow@salespilot-test.invalid",
-  "e2e@salespilot-test.invalid",
+  "integration@dealpulse-test.invalid",
+  "browser-flow@dealpulse-test.invalid",
+  "e2e@dealpulse-test.invalid",
 ];
 
 const clearTestFixtures = async () => {
@@ -100,7 +100,7 @@ test("health, lead CRUD, scoring, qualification, search, and analytics work", as
     method: "POST",
     body: JSON.stringify({
       name: "Test Lead",
-      email: "lead@salespilot-test.invalid",
+      email: "lead@dealpulse-test.invalid",
       phone: "+15550000001",
       company: "Test Company",
       source: "Referral",
@@ -128,7 +128,7 @@ test("health, lead CRUD, scoring, qualification, search, and analytics work", as
   assert.equal(listed.status, 200);
   assert.equal(listed.body.pagination.total >= 1, true);
 
-  const emailSearch = await http("/api/leads?search=lead%40salespilot-test.invalid");
+  const emailSearch = await http("/api/leads?search=lead%40dealpulse-test.invalid");
   assert.equal(emailSearch.status, 200);
   assert.deepEqual(emailSearch.body.data.map((lead) => lead._id), [leadId]);
 
@@ -152,13 +152,13 @@ test("health, lead CRUD, scoring, qualification, search, and analytics work", as
   assert.equal(persisted.body.data.name, "Test Lead Updated");
 
   const statusFilter = await http(
-    "/api/leads?status=Qualified&search=lead%40salespilot-test.invalid"
+    "/api/leads?status=Qualified&search=lead%40dealpulse-test.invalid"
   );
   assert.equal(statusFilter.status, 200);
   assert.deepEqual(statusFilter.body.data.map((lead) => lead._id), [leadId]);
 
   const qualificationFilter = await http(
-    `/api/leads?qualification=${encodeURIComponent(qualified.body.data.lead.qualification)}&search=lead%40salespilot-test.invalid`
+    `/api/leads?qualification=${encodeURIComponent(qualified.body.data.lead.qualification)}&search=lead%40dealpulse-test.invalid`
   );
   assert.equal(qualificationFilter.status, 200);
   assert.deepEqual(qualificationFilter.body.data.map((lead) => lead._id), [leadId]);
@@ -198,7 +198,7 @@ test("health, lead CRUD, scoring, qualification, search, and analytics work", as
 
   const removed = await http(`/api/leads/${leadId}`, { method: "DELETE" });
   assert.equal(removed.status, 200);
-  const afterDelete = await http("/api/leads?search=lead%40salespilot-test.invalid");
+  const afterDelete = await http("/api/leads?search=lead%40dealpulse-test.invalid");
   assert.equal(afterDelete.status, 200);
   assert.equal(afterDelete.body.pagination.total, 0);
   const analyticsAfterDelete = await http("/api/analytics/dashboard");
@@ -221,7 +221,7 @@ test("follow-ups persist, transition to history, filter by due status, and updat
     method: "POST",
     body: JSON.stringify({
       name: "Follow-up Test Lead",
-      email: "followup@salespilot-test.invalid",
+      email: "followup@dealpulse-test.invalid",
       phone: "+15550000006",
       company: "Follow-up Test Company",
       source: "Referral",
@@ -381,7 +381,7 @@ test("WhatsApp webhook stores a customer and conversation", async () => {
               contacts: [{ profile: { name: "Test Customer" } }],
               messages: [
                 {
-                  id: "salespilot-test-message",
+                  id: "dealpulse-test-message",
                   from: "+15550000002",
                   text: { body: "I want a demo" },
                 },
@@ -472,7 +472,7 @@ test("WhatsApp webhook stores a customer and conversation", async () => {
           value: {
             contacts: [{ profile: { name: "Test Customer" } }],
             messages: [{
-              id: "salespilot-test-message",
+              id: "dealpulse-test-message",
               from: "+15550000002",
               text: { body: "I want a demo" },
             }],
@@ -490,7 +490,7 @@ test("WhatsApp webhook stores a customer and conversation", async () => {
       entry: [{
         changes: [{
           value: {
-            statuses: [{ id: "salespilot-test-message", status: "delivered" }],
+            statuses: [{ id: "dealpulse-test-message", status: "delivered" }],
           },
         }],
       }],
@@ -505,7 +505,7 @@ test("authentication, protected customer CRUD, and lead intelligence work", asyn
     method: "POST",
     body: JSON.stringify({
       name: "Integration Admin",
-      email: "integration@salespilot-test.invalid",
+      email: "integration@dealpulse-test.invalid",
       password: "integration-password",
     }),
   });
@@ -513,7 +513,7 @@ test("authentication, protected customer CRUD, and lead intelligence work", asyn
   const loggedIn = await http("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({
-      email: "integration@salespilot-test.invalid",
+      email: "integration@dealpulse-test.invalid",
       password: "integration-password",
     }),
   });
@@ -522,7 +522,7 @@ test("authentication, protected customer CRUD, and lead intelligence work", asyn
 
   const me = await http("/api/auth/me");
   assert.equal(me.status, 200);
-  assert.equal(me.body.data.email, "integration@salespilot-test.invalid");
+  assert.equal(me.body.data.email, "integration@dealpulse-test.invalid");
 
   const dashboard = await http("/api/analytics/dashboard", {
     headers: { "x-api-key": "", Authorization: `Bearer ${authToken}` },
@@ -575,7 +575,7 @@ test("authentication, protected customer CRUD, and lead intelligence work", asyn
     body: JSON.stringify({
       name: "Intelligence Lead",
       phone: "+15550000004",
-      email: "intelligence@salespilot-test.invalid",
+      email: "intelligence@dealpulse-test.invalid",
       company: "Intelligence Company",
       source: "Referral",
       notes: "Ready for a discovery call with a confirmed budget",

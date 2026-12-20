@@ -22,13 +22,19 @@ const conversationSchema = new mongoose.Schema(
       ref: "Customer",
       required: true,
     },
-    channel: { type: String, default: "whatsapp", trim: true },
-    provider: { type: String, default: "generic", trim: true },
+    lead: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Lead",
+      default: null,
+    },
+    subject: { type: String, trim: true, maxlength: 160, default: "" },
+    channel: { type: String, default: "crm", trim: true },
+    provider: { type: String, default: "manual", trim: true },
     providerConversationId: { type: String, trim: true, default: "" },
     status: {
       type: String,
-      enum: ["active", "closed", "pending"],
-      default: "active",
+      enum: ["Open", "Pending", "Closed", "active", "closed", "pending"],
+      default: "Open",
     },
     messages: { type: [messageSchema], default: [] },
   },
@@ -36,6 +42,8 @@ const conversationSchema = new mongoose.Schema(
 );
 
 conversationSchema.index({ customer: 1, updatedAt: -1 });
+conversationSchema.index({ lead: 1, updatedAt: -1 });
+conversationSchema.index({ status: 1, updatedAt: -1 });
 
 module.exports =
   mongoose.models.Conversation ||

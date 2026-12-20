@@ -72,7 +72,7 @@ const { notFoundHandler, errorHandler } = require("./middleware/errorHandler");
 app.get("/", (req, res) => {
   res.status(200).json({
     success: true,
-    message: "SalesPilot AI Backend is running!",
+    message: "Dealpulse Backend is running!",
   });
 });
 
@@ -80,7 +80,7 @@ app.get("/api/health", (req, res) => {
   const databaseConnected = require("mongoose").connection.readyState === 1;
   res.status(databaseConnected ? 200 : 503).json({
     success: databaseConnected,
-    message: databaseConnected ? "SalesPilot AI API is ready" : "SalesPilot AI database is unavailable",
+    message: databaseConnected ? "Dealpulse API is ready" : "Dealpulse database is unavailable",
     database: databaseConnected ? "connected" : "disconnected",
   });
 });

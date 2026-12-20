@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const router = express.Router();
 const Customer = require("../models/Customer");
 const Conversation = require("../models/Conversation");
+const Lead = require("../models/Lead");
 const apiAuth = require("../middleware/auth");
 const { AppError } = require("../middleware/errorHandler");
 
@@ -238,16 +239,125 @@ router.post("/send", apiAuth, async (req, res) => {
   });
 });
 
+const normalizeStatus = (status) => {
+  const normalized = String(status || "").trim().toLowerCase();
+  if (normalized === "open" || normalized === "active") return "Open";
+  if (normalized === "pending") return "Pending";
+  if (normalized === "closed") return "Closed";
+  throw new AppError("Status must be Open, Pending, or Closed", 400, "VALIDATION_ERROR");
+};
+
+router.post("/conversations", apiAuth, async (req, res) => {
+  const { customerId, leadId, subject = "", status = "Open" } = req.body || {};
+  if (!customerId) {
+    throw new AppError("customerId is required", 400, "VALIDATION_ERROR");
+  }
+  if (!/^[a-f\d]{24}$/i.test(String(customerId))) {
+    throw new AppError("Customer id is invalid", 400, "VALIDATION_ERROR");
+  }
+  if (leadId !== undefined && leadId !== null && leadId !== "" && !/^[a-f\d]{24}$/i.test(String(leadId))) {
+    throw new AppError("Lead id is invalid", 400, "VALIDATION_ERROR");
+  }
+  if (typeof subject !== "string" || subject.trim().length > 160) {
+    throw new AppError("Subject cannot exceed 160 characters", 400, "VALIDATION_ERROR");
+  }
+  const customer = await Customer.findById(customerId);
+  if (!customer) throw new AppError("Customer not found", 404, "CUSTOMER_NOT_FOUND");
+  let lead = null;
+  if (leadId) {
+    lead = await Lead.findById(leadId);
+    if (!lead) throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
+  } else if (customer.lead) {
+    lead = await Lead.findById(customer.lead);
+  }
+
+  const existing = await Conversation.findOne({
+    customer: customer._id,
+    status: { $in: ["Open", "active"] },
+  })
+    .populate("customer")
+    .populate("lead");
+  if (existing) {
+    return res.status(200).json({
+      success: true,
+      message: "An open CRM conversation already exists",
+      data: existing,
+      duplicate: true,
+    });
+  }
+
+  const conversation = await Conversation.create({
+    customer: customer._id,
+    lead: lead?._id || null,
+    subject: subject.trim(),
+    channel: "crm",
+    provider: "manual",
+    status: normalizeStatus(status),
+  });
+  await conversation.populate("customer");
+  await conversation.populate("lead");
+  res.status(201).json({
+    success: true,
+    message: "Conversation created successfully",
+    data: conversation,
+  });
+});
+
 router.get("/conversations", apiAuth, async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+  const filter = {};
+  if (req.query.status) {
+    const status = normalizeStatus(req.query.status);
+    filter.status = {
+      Open: { $in: ["Open", "active"] },
+      Pending: { $in: ["Pending", "pending"] },
+      Closed: { $in: ["Closed", "closed"] },
+    }[status];
+  }
+  if (req.query.customerId) {
+    if (!/^[a-f\d]{24}$/i.test(String(req.query.customerId))) {
+      throw new AppError("Customer id is invalid", 400, "VALIDATION_ERROR");
+    }
+    filter.customer = req.query.customerId;
+  }
+  if (req.query.leadId) {
+    if (!/^[a-f\d]{24}$/i.test(String(req.query.leadId))) {
+      throw new AppError("Lead id is invalid", 400, "VALIDATION_ERROR");
+    }
+    filter.lead = req.query.leadId;
+  }
+  const search = String(req.query.search || "").trim();
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const matchingCustomers = await Customer.find({
+      $or: [
+        { name: { $regex: escaped, $options: "i" } },
+        { phone: { $regex: escaped, $options: "i" } },
+      ],
+    }).select("_id");
+    const matchingLeads = await Lead.find({
+      $or: [
+        { name: { $regex: escaped, $options: "i" } },
+        { company: { $regex: escaped, $options: "i" } },
+        { email: { $regex: escaped, $options: "i" } },
+      ],
+    }).select("_id");
+    filter.$or = [
+      { customer: { $in: matchingCustomers.map((item) => item._id) } },
+      { lead: { $in: matchingLeads.map((item) => item._id) } },
+      { subject: { $regex: escaped, $options: "i" } },
+      { "messages.text": { $regex: escaped, $options: "i" } },
+    ];
+  }
   const [conversations, total] = await Promise.all([
-    Conversation.find()
+    Conversation.find(filter)
       .populate("customer")
+      .populate("lead")
       .sort({ updatedAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit),
-    Conversation.countDocuments(),
+    Conversation.countDocuments(filter),
   ]);
 
   res.status(200).json({
@@ -265,7 +375,7 @@ router.get("/conversations", apiAuth, async (req, res) => {
 router.get("/conversations/:id", apiAuth, async (req, res) => {
   const conversation = await Conversation.findById(req.params.id).populate(
     "customer"
-  );
+  ).populate("lead");
   if (!conversation) {
     throw new AppError(
       "Conversation not found",
@@ -281,18 +391,72 @@ router.get("/conversations/:id", apiAuth, async (req, res) => {
 });
 
 router.put("/conversations/:id", apiAuth, async (req, res) => {
-  if (!["active", "closed", "pending"].includes(req.body?.status)) {
-    throw new AppError("Status must be active, closed, or pending", 400, "VALIDATION_ERROR");
+  const allowed = ["status", "subject", "leadId"];
+  const unexpected = Object.keys(req.body || {}).filter((key) => !allowed.includes(key));
+  if (unexpected.length) {
+    throw new AppError(`Unexpected fields: ${unexpected.join(", ")}`, 400, "VALIDATION_ERROR");
+  }
+  if (!req.body?.status && !req.body?.subject && req.body?.leadId === undefined) {
+    throw new AppError("At least one field is required", 400, "VALIDATION_ERROR");
+  }
+  const updates = {};
+  if (req.body.status !== undefined) updates.status = normalizeStatus(req.body.status);
+  if (req.body.subject !== undefined) {
+    if (typeof req.body.subject !== "string" || req.body.subject.length > 160) {
+      throw new AppError("Subject cannot exceed 160 characters", 400, "VALIDATION_ERROR");
+    }
+    updates.subject = req.body.subject.trim();
+  }
+  if (req.body.leadId !== undefined) {
+    if (req.body.leadId && !/^[a-f\d]{24}$/i.test(String(req.body.leadId))) {
+      throw new AppError("Lead id is invalid", 400, "VALIDATION_ERROR");
+    }
+    if (req.body.leadId) {
+      const lead = await Lead.findById(req.body.leadId);
+      if (!lead) throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
+    }
+    updates.lead = req.body.leadId || null;
   }
   const conversation = await Conversation.findByIdAndUpdate(
     req.params.id,
-    { status: req.body.status },
+    updates,
     { returnDocument: "after", runValidators: true }
-  ).populate("customer");
+  ).populate("customer").populate("lead");
   if (!conversation) {
     throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
   }
   res.status(200).json({ success: true, data: conversation });
+});
+
+router.post("/conversations/:id/messages", apiAuth, async (req, res) => {
+  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  if (!text) throw new AppError("Message text is required", 400, "VALIDATION_ERROR");
+  if (text.length > 5000) throw new AppError("Message cannot exceed 5000 characters", 400, "VALIDATION_ERROR");
+  const conversation = await Conversation.findById(req.params.id).populate("customer").populate("lead");
+  if (!conversation) throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
+  conversation.messages.push({
+    direction: "outbound",
+    text,
+    status: "manual",
+  });
+  conversation.status = conversation.status === "Closed" || conversation.status === "closed" ? "Closed" : "Open";
+  await conversation.save();
+  await conversation.populate("customer");
+  await conversation.populate("lead");
+  res.status(201).json({
+    success: true,
+    message: "Manual message added",
+    data: conversation,
+  });
+});
+
+router.delete("/conversations/:id", apiAuth, async (req, res) => {
+  const conversation = await Conversation.findByIdAndDelete(req.params.id);
+  if (!conversation) throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
+  res.status(200).json({
+    success: true,
+    message: "Conversation deleted successfully",
+  });
 });
 
 module.exports = router;

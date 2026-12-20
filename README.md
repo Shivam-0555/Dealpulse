@@ -1,6 +1,6 @@
-# SalesPilot-AI
+# Dealpulse
 
-SalesPilot-AI is an end-to-end CRM for lead management, customer management, WhatsApp conversations, lead scoring, and AI-powered sales intelligence.
+Dealpulse is an end-to-end CRM for lead management, customer management, WhatsApp conversations, lead scoring, and AI-powered sales intelligence.
 
 ## Requirements
 
@@ -49,7 +49,7 @@ SalesPilot-AI is an end-to-end CRM for lead management, customer management, Wha
    npm run dev
    ```
 
-The frontend runs on `http://127.0.0.1:3000` and proxies `/api` to `http://127.0.0.1:5000`.
+The frontend runs on `http://127.0.0.1:3000` and proxies `/api` to `http://127.0.0.1:5001`.
 
 ## Backend environment
 
@@ -83,7 +83,7 @@ Do not commit `.env` or `.env.local`. Lead analysis returns a complete, explicit
 ```powers
 cd D:\SalesPilot-AI\backend
 node --test tests/aiService.test.js
-$env:MONGO_URI='mongodb://127.0.0.1:27018/salespilot_test'
+$env:MONGO_URI='mongodb://127.0.0.1:27018/dealpulse_test'
 npm test
 
 cd D:\SalesPilot-AI\frontend
@@ -104,7 +104,7 @@ npm run build
 ### Vercel frontend
 
 1. Import the repository into Vercel and set the project root to `frontend`. Use `npm run build` as the build command and `dist` as the output directory.
-2. Set the build-time variable `VITE_API_BASE_URL` to the Render service origin, with no trailing slash or `/api` suffix (for example, `https://salespilot-api.onrender.com`).
+2. Set the build-time variable `VITE_API_BASE_URL` to the Render service origin, with no trailing slash or `/api` suffix (for example, `https://dealpulse-api.onrender.com`).
 3. Redeploy after setting or changing the variable. The frontend calls `${VITE_API_BASE_URL}/api/...`; local development leaves this variable empty and uses the Vite `/api` proxy.
 4. The frontend contains no credentials. Do not set `VITE_API_KEY` for production; it would be public in the built JavaScript. User login uses the backend-issued JWT.
 

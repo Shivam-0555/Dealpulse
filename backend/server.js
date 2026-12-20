@@ -9,18 +9,18 @@ require("dotenv").config();
 const app = require("./app");
 const connectDB = require("./config/db");
 
-const PORT = Number(process.env.PORT) || 5000;
+const PORT = Number(process.env.PORT) || 5001;
 
 let httpServer;
 
 const startServer = async () => {
   try {
-    console.log("Starting SalesPilot AI backend...");
+    console.log("Starting Dealpulse backend...");
 
     await connectDB();
 
     httpServer = app.listen(PORT, () => {
-      console.log(`SalesPilot AI running on port ${PORT}`);
+      console.log(`Dealpulse running on port ${PORT}`);
     });
   } catch (error) {
     console.error("Server startup failed", {

@@ -5,7 +5,7 @@ const API_KEY = import.meta.env.VITE_API_KEY || ''
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 
 const api = async (path, options = {}) => {
-  const token = localStorage.getItem('salespilot_token')
+  const token = localStorage.getItem('dealpulse_token') || localStorage.getItem('salespilot_token')
   let response
   try {
     response = await fetch(`${API_BASE_URL}/api${path}`, {
@@ -20,7 +20,7 @@ const api = async (path, options = {}) => {
   } catch (requestError) {
     if (requestError instanceof TypeError) {
       throw new Error(import.meta.env.DEV
-        ? 'Cannot reach the API. Start the backend server on port 5000 and try again.'
+        ? 'Cannot reach the API. Start the backend server on port 5001 and try again.'
         : 'Cannot connect to the server. Check your connection and try again.')
     }
     throw requestError
@@ -29,7 +29,7 @@ const api = async (path, options = {}) => {
   const contentType = response.headers.get('content-type') || ''
   if (!contentType.includes('application/json')) {
     if (import.meta.env.DEV && response.status >= 500) {
-      throw new Error('The backend is not responding. Start the backend server on port 5000 and try again.')
+      throw new Error('The backend is not responding. Start the backend server on port 5001 and try again.')
     }
     throw new Error(`The server returned an unexpected response (${response.status}).`)
   }
@@ -42,9 +42,9 @@ const api = async (path, options = {}) => {
   }
   if (!response.ok) {
     if (response.status === 401 && token) {
-      localStorage.removeItem('salespilot_token')
-      localStorage.removeItem('salespilot_user')
-      window.dispatchEvent(new Event('salespilot:session-expired'))
+      localStorage.removeItem('dealpulse_token')
+      localStorage.removeItem('dealpulse_user')
+      window.dispatchEvent(new Event('dealpulse:session-expired'))
     }
     throw new Error(body.message || 'Request failed')
   }
@@ -79,8 +79,8 @@ function Login({ onAuthenticated, sessionMessage }) {
     setBusy(true); setError('')
     try {
       const response = await api(`/auth/${mode}`, { method: 'POST', body: JSON.stringify(form) })
-      localStorage.setItem('salespilot_token', response.data.token)
-      localStorage.setItem('salespilot_user', JSON.stringify(response.data.user))
+      localStorage.setItem('dealpulse_token', response.data.token)
+      localStorage.setItem('dealpulse_user', JSON.stringify(response.data.user))
       onAuthenticated(response.data.user)
     } catch (requestError) { setError(requestError.message) }
     finally { setBusy(false) }
@@ -88,9 +88,9 @@ function Login({ onAuthenticated, sessionMessage }) {
   return (
     <div className="login-page">
       <section className="login-brand">
-        <a className="login-brand-mark" href="/" aria-label="SalesPilot home">
-          <img src="/salespilot-logo.png" alt="" />
-          <span>SalesPilot <strong>AI</strong></span>
+        <a className="login-brand-mark" href="/" aria-label="Dealpulse home">
+          <img src="/dealpulse-logo.png" alt="" />
+          <span>𝐃𝐞𝐚𝐥𝐩𝐮𝐥𝐬𝐞</span>
         </a>
         <div className="login-brand-content">
           <div className="login-kicker"><span /> BUILT FOR THE WAY YOU SELL</div>
@@ -107,7 +107,8 @@ function Login({ onAuthenticated, sessionMessage }) {
             <p>{mode === 'login' ? 'Pick up right where your team left off.' : 'Create your account and bring your sales work together.'}</p>
           </div>
           {mode === 'register' && <label className="login-field">Full name<input autoComplete="name" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
-          <label className="login-field">Email address<input autoComplete="email" required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
+          <label className="login-field">Email address
+<input autoComplete="email" required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
           <label className="login-field">Password
             <span className="login-password-wrap">
               <input autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required type={showPassword ? 'text' : 'password'} minLength={8} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" />
@@ -115,9 +116,9 @@ function Login({ onAuthenticated, sessionMessage }) {
             </span>
           </label>
           {error && <div className="login-error" role="alert">{error}</div>}
-          <button className="login-submit" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in to SalesPilot' : 'Create your account'}<span aria-hidden="true">→</span></button>
+          <button className="login-submit" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in to Dealpulse' : 'Create your account'}<span aria-hidden="true">→</span></button>
           <div className="login-switch">
-            <span>{mode === 'login' ? 'New to SalesPilot?' : 'Already have an account?'}</span>
+            <span>{mode === 'login' ? 'New to Dealpulse?' : 'Already have an account?'}</span>
             <button type="button" className="link-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setShowPassword(false) }}>
               {mode === 'login' ? 'Create an account' : 'Sign in'}
             </button>
@@ -141,10 +142,10 @@ function Sidebar({ active, onChange, user, onLogout }) {
   ]
   return (
     <aside className="sidebar">
-      <button className="brand" onClick={() => onChange('dashboard')}><img src="/salespilot-logo.png" alt="" /><span>SalesPilot <strong>AI</strong></span></button>
+      <button className="brand" onClick={() => onChange('dashboard')}><img src="/dealpulse-logo.png" alt="" /><span>Dealpulse</span></button>
       <nav>{nav.map(([id, label, icon]) => <button key={id} className={active === id ? 'nav-item active' : 'nav-item'} onClick={() => onChange(id)}><span className="nav-icon"><Icon name={icon} /></span>{label}</button>)}</nav>
       <div className="sidebar-bottom">
-        <button className="sidebar-profile" onClick={() => onChange('profile')}><img className="avatar-logo" src="/salespilot-logo.png" alt="" /><div><strong>{user?.name || 'User'}</strong><span>{user?.role || 'agent'}</span></div></button>
+        <button className="sidebar-profile" onClick={() => onChange('profile')}><img className="avatar-logo" src="/dealpulse-logo.png" alt="" /><div><strong>{user?.name || 'User'}</strong><span>{user?.role || 'agent'}</span></div></button>
         <button className="logout-button" onClick={onLogout} title="Sign out"><Icon name="logout" /></button>
       </div>
     </aside>
@@ -177,7 +178,22 @@ function Dashboard({ onNavigate }) {
   const lost = analytics.byStatus?.find((item) => item._id === 'Lost')?.count || 0
   return (
     <div className="page">
-      <PageHeader eyebrow="SALES OVERVIEW" title="Good morning" action="Add lead" onAction={() => onNavigate('leads')} />
+      <section className="dashboard-hero">
+        <div className="dashboard-hero-top">
+          <p className="hero-kicker">DEALPULSE <span /> SALES WORKSPACE</p>
+          <span className="hero-live"><span /> Your pipeline, in focus</span>
+        </div>
+        <div className="dashboard-hero-content">
+          <div>
+            <h1>Grow relationships.<br /><em>Close with confidence.</em></h1>
+            <p>Every lead, follow-up, and conversation—moving your business forward.</p>
+          </div>
+          <div className="dashboard-hero-action">
+            <div className="hero-lead-count"><strong>{analytics.totalLeads}</strong><span>leads in your pipeline</span></div>
+            <button className="primary-button" onClick={() => onNavigate('leads')}><Icon name="plus" />Add lead</button>
+          </div>
+        </div>
+      </section>
       <section className="stats-grid">
         <StatCard label="Total leads" value={analytics.totalLeads} detail={`${analytics.leadsLast30Days} in the last 30 days`} tone="purple" />
         <StatCard label="Qualified leads" value={analytics.qualifiedLeads} detail={`${hot} hot leads`} tone="blue" />
@@ -194,7 +210,7 @@ function Dashboard({ onNavigate }) {
       <section className="ai-insight-strip">
         <div className="ai-icon"><Icon name="spark" /></div>
         <div>
-          <span>SalesPilot intelligence</span>
+          <span>Dealpulse intelligence</span>
           <strong>
             {analytics.totalLeads === 0
               ? 'Add your first lead to generate a real pipeline insight.'
@@ -205,7 +221,7 @@ function Dashboard({ onNavigate }) {
       </section>
       <section className="dashboard-grid">
         <article className="panel chart-panel"><PanelHeader title="Lead activity" subtitle="Daily additions over the last 30 days" /><TrendChart data={analytics.trends || []} /></article>
-        <article className="panel"><PanelHeader title="Qualification" subtitle="Actual lead distribution" /><DistributionList data={analytics.byQualification || []} colors={{ Hot: '#ef4e67', Warm: '#f5a43b', Cold: '#7b72ec' }} /></article>
+        <article className="panel"><PanelHeader title="Qualification" subtitle="Actual lead distribution" /><DistributionList data={analytics.byQualification || []} colors={{ Hot: '#bd604d', Warm: '#d9823b', Cold: '#668875' }} /></article>
       </section>
       <article className="panel recent-panel"><PanelHeader title="Recent leads" subtitle="Latest CRM activity" action="View all" onAction={() => onNavigate('leads')} /><LeadTable leads={leads} onOpen={(lead) => onNavigate('lead-detail', lead)} /></article>
     </div>
@@ -439,25 +455,180 @@ function CustomersPage({ notify }) {
 
 function ConversationsPage({ notify }) {
   const [conversations, setConversations] = useState([])
+  const [customers, setCustomers] = useState([])
+  const [leads, setLeads] = useState([])
   const [selected, setSelected] = useState(null)
   const [text, setText] = useState('')
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const load = useCallback(() => api('/whatsapp/conversations?limit=100').then((response) => setConversations(response.data)).catch((requestError) => setError(requestError.message)), [])
-  useEffect(() => { load() }, [load])
+  const [showForm, setShowForm] = useState(false)
+  const [form, setForm] = useState({ customerId: '', leadId: '', subject: '', status: 'Open' })
+  const [formError, setFormError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const load = useCallback(async () => {
+    const params = new URLSearchParams({ limit: '100' })
+    if (search.trim()) params.set('search', search.trim())
+    if (statusFilter) params.set('status', statusFilter)
+    try {
+      const [conversationResponse, customerResponse, leadResponse] = await Promise.all([
+        api(`/whatsapp/conversations?${params}`),
+        api('/customers?limit=100'),
+        api('/leads?limit=100'),
+      ])
+      setConversations(conversationResponse.data)
+      setCustomers(customerResponse.data)
+      setLeads(leadResponse.data)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [search, statusFilter])
+  useEffect(() => {
+    let cancelled = false
+    const params = new URLSearchParams({ limit: '100' })
+    if (search.trim()) params.set('search', search.trim())
+    if (statusFilter) params.set('status', statusFilter)
+    Promise.all([
+      api(`/whatsapp/conversations?${params}`),
+      api('/customers?limit=100'),
+      api('/leads?limit=100'),
+    ]).then(([conversationResponse, customerResponse, leadResponse]) => {
+      if (cancelled) return
+      setConversations(conversationResponse.data)
+      setCustomers(customerResponse.data)
+      setLeads(leadResponse.data)
+    }).catch((requestError) => {
+      if (!cancelled) setError(requestError.message)
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [search, statusFilter])
+  const selectConversation = async (conversation) => {
+    setError('')
+    try {
+      const response = await api(`/whatsapp/conversations/${conversation._id}`)
+      setSelected(response.data)
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+  const openCreate = () => {
+    setForm({ customerId: customers[0]?._id || '', leadId: customers[0]?.lead?._id || '', subject: '', status: 'Open' })
+    setFormError('')
+    setShowForm(true)
+  }
   const send = async (event) => {
     event.preventDefault()
     if (!selected || !text.trim()) return
+    setSending(true)
+    setError('')
     try {
-      await api('/whatsapp/send', { method: 'POST', body: JSON.stringify({ to: selected.customer?.phone, text: text.trim(), customerId: selected.customer?._id, conversationId: selected._id }) })
-      const refreshed = await api(`/whatsapp/conversations/${selected._id}`)
-      setSelected(refreshed.data)
+      const response = await api(`/whatsapp/conversations/${selected._id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ text: text.trim() }),
+      })
+      setSelected(response.data)
       setText(''); notify('Message sent'); load()
     } catch (requestError) { setError(requestError.message) }
+    finally { setSending(false) }
   }
   const updateStatus = async (status) => {
-    try { await api(`/whatsapp/conversations/${selected._id}`, { method: 'PUT', body: JSON.stringify({ status }) }); setSelected({ ...selected, status }); notify('Conversation updated'); load() } catch (requestError) { setError(requestError.message) }
+    try {
+      const response = await api(`/whatsapp/conversations/${selected._id}`, { method: 'PUT', body: JSON.stringify({ status }) })
+      setSelected(response.data)
+      notify('Conversation updated')
+      load()
+    } catch (requestError) { setError(requestError.message) }
   }
-  return <div className="page"><PageHeader eyebrow="COMMUNICATION" title="Conversations" /><div className="conversation-layout"><aside className="conversation-list panel">{conversations.map((conversation) => { const last = conversation.messages?.at(-1); return <button key={conversation._id} className={selected?._id === conversation._id ? 'conversation-row active' : 'conversation-row'} onClick={() => setSelected(conversation)}><span className="conversation-avatar">{conversation.customer?.name?.charAt(0) || '+'}</span><span><strong>{conversation.customer?.name || conversation.customer?.phone}</strong><small>{last?.text || 'No messages yet'}</small></span></button> })}{conversations.length === 0 && <div className="empty-state"><strong>No conversations</strong><p>Incoming webhook messages will appear here.</p></div>}</aside><section className="conversation-detail panel">{selected ? <><div className="conversation-detail-header"><div><strong>{selected.customer?.name || selected.customer?.phone}</strong><p>{selected.customer?.phone}</p></div><select value={selected.status || 'active'} onChange={(event) => updateStatus(event.target.value)}><option>active</option><option>pending</option><option>closed</option></select></div><div className="message-list">{selected.messages?.map((message, index) => <div key={`${message.externalId || index}`} className={`message ${message.direction}`}><p>{message.text}</p><small>{message.status} · {message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</small></div>)}</div><form className="message-form" onSubmit={send}><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Write a message..." /><button className="primary-button" type="submit">Send</button></form></> : <div className="empty-state"><strong>Select a conversation</strong><p>Choose a conversation to view message history.</p></div>}</section></div>{error && <div className="inline-error">{error}</div>}</div>
+  const deleteConversation = async () => {
+    if (!selected || !window.confirm(`Delete this conversation with ${selected.customer?.name || selected.customer?.phone}?`)) return
+    try {
+      await api(`/whatsapp/conversations/${selected._id}`, { method: 'DELETE' })
+      setSelected(null)
+      notify('Conversation deleted')
+      load()
+    } catch (requestError) { setError(requestError.message) }
+  }
+  const create = async (event) => {
+    event.preventDefault()
+    setSaving(true)
+    setFormError('')
+    try {
+      const response = await api('/whatsapp/conversations', {
+        method: 'POST',
+        body: JSON.stringify(form),
+      })
+      setShowForm(false)
+      notify(response.duplicate ? 'Opened existing conversation' : 'Conversation created')
+      await selectConversation(response.data)
+      load()
+    } catch (requestError) {
+      setFormError(requestError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const displayStatus = (status) => status === 'active' ? 'Open' : status === 'pending' ? 'Pending' : status === 'closed' ? 'Closed' : status
+  return (
+    <div className="page">
+      <PageHeader eyebrow="COMMUNICATION" title="Conversations" action={customers.length ? 'New conversation' : undefined} onAction={openCreate} />
+      {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
+      <div className="conversation-toolbar panel">
+        <label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => { setLoading(true); setSearch(event.target.value) }} placeholder="Search customer, lead or message..." /></label>
+        <div className="filters"><select value={statusFilter} onChange={(event) => { setLoading(true); setStatusFilter(event.target.value) }}><option value="">All statuses</option><option>Open</option><option>Pending</option><option>Closed</option></select></div>
+        <span>{conversations.length} conversations</span>
+      </div>
+      <div className="conversation-layout">
+        <aside className="conversation-list panel">
+          {loading ? <div className="loading">Loading conversations...</div> : conversations.map((conversation) => {
+            const last = conversation.messages?.at(-1)
+            const status = displayStatus(conversation.status)
+            return (
+              <button key={conversation._id} className={selected?._id === conversation._id ? 'conversation-row active' : 'conversation-row'} onClick={() => selectConversation(conversation)}>
+                <span className="conversation-avatar">{conversation.customer?.name?.charAt(0) || conversation.customer?.phone?.charAt(0) || '?'}</span>
+                <span><strong>{conversation.customer?.name || conversation.customer?.phone}</strong>{conversation.lead?.name && <em>{conversation.lead.name}</em>}<small>{last?.text || 'No messages yet'}</small></span>
+                <span className="conversation-row-meta"><b className={`conversation-status status-${status.toLowerCase()}`}>{status}</b><time>{conversation.updatedAt ? new Date(conversation.updatedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : ''}</time></span>
+              </button>
+            )
+          })}
+          {!loading && conversations.length === 0 && <div className="empty-state"><strong>No conversations found</strong><p>{customers.length ? 'Create a conversation or adjust your filters.' : 'Add a customer before starting a conversation.'}</p></div>}
+        </aside>
+        <section className="conversation-detail panel">
+          {selected ? <>
+            <div className="conversation-detail-header">
+              <div><strong>{selected.customer?.name || selected.customer?.phone}</strong><p>{selected.customer?.phone}{selected.lead?.name ? ` · ${selected.lead.name}` : ''}</p></div>
+              <div className="conversation-header-actions"><select value={displayStatus(selected.status)} onChange={(event) => updateStatus(event.target.value)}><option>Open</option><option>Pending</option><option>Closed</option></select><button type="button" className="danger-button" onClick={deleteConversation}>Delete</button></div>
+            </div>
+            {selected.subject && <div className="conversation-subject">{selected.subject}</div>}
+            <div className="message-list">
+              {selected.messages?.length ? selected.messages.map((message, index) => (
+                <div key={`${message.externalId || message.createdAt || index}`} className={`message ${message.direction}`}>
+                  <p>{message.text}</p>
+                  <small>{message.status === 'manual' ? 'CRM manual message' : message.status} · {message.createdAt ? new Date(message.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : ''}</small>
+                </div>
+              )) : <div className="empty-state"><strong>No messages yet</strong><p>Send the first manual CRM message.</p></div>}
+            </div>
+            <form className="message-form" onSubmit={send}><input required maxLength={5000} value={text} onChange={(event) => setText(event.target.value)} placeholder="Write a CRM message..." /><button className="primary-button" type="submit" disabled={sending}>{sending ? 'Sending...' : 'Send'}</button></form>
+          </> : <div className="empty-state"><strong>Select a conversation</strong><p>Choose a conversation to view its complete message history.</p></div>}
+        </section>
+      </div>
+      {showForm && <Modal title="New conversation" onClose={() => setShowForm(false)}>
+        <form onSubmit={create} className="form-grid">
+          <label className="full-field">Customer<select required value={form.customerId} onChange={(event) => { const customer = customers.find((item) => item._id === event.target.value); setForm({ ...form, customerId: event.target.value, leadId: customer?.lead?._id || '' }) }}><option value="">Select customer</option>{customers.map((customer) => <option key={customer._id} value={customer._id}>{customer.name || 'Unnamed customer'} — {customer.phone}</option>)}</select></label>
+          <label>Linked lead (optional)<select value={form.leadId} onChange={(event) => setForm({ ...form, leadId: event.target.value })}><option value="">No linked lead</option>{leads.map((lead) => <option key={lead._id} value={lead._id}>{lead.name}{lead.company ? ` — ${lead.company}` : ''}</option>)}</select></label>
+          <label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}><option>Open</option><option>Pending</option><option>Closed</option></select></label>
+          <label className="full-field">Subject<input maxLength={160} value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Reason for this conversation" /></label>
+          {formError && <div className="inline-error full-field" role="alert">{formError}</div>}
+          <div className="modal-actions full-field"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button type="submit" className="primary-button" disabled={saving}>{saving ? 'Creating...' : 'Start conversation'}</button></div>
+        </form>
+      </Modal>}
+    </div>
+  )
 }
 
 const toLocalDateTimeInput = (date) => {
@@ -823,7 +994,7 @@ function SettingsPage({ user, notify }) {
   const [error, setError] = useState('')
   const submitProfile = async (event) => {
     event.preventDefault()
-    try { const response = await api('/auth/me', { method: 'PUT', body: JSON.stringify(profile) }); const updated = { ...user, name: response.data.name }; localStorage.setItem('salespilot_user', JSON.stringify(updated)); notify('Profile updated'); window.location.reload() } catch (requestError) { setError(requestError.message) }
+    try { const response = await api('/auth/me', { method: 'PUT', body: JSON.stringify(profile) }); const updated = { ...user, name: response.data.name }; localStorage.setItem('dealpulse_user', JSON.stringify(updated)); notify('Profile updated'); window.location.reload() } catch (requestError) { setError(requestError.message) }
   }
   return <div className="page"><section className="settings-grid"><article className="panel settings-card"><PanelHeader title="Profile" subtitle="Account information" /><form className="settings-form" onSubmit={submitProfile}><label>Full name<input value={profile.name} onChange={(event) => setProfile({ name: event.target.value })} /></label><label>Email<input value={user?.email || ''} disabled /></label>{error && <div className="inline-error">{error}</div>}<button className="primary-button" type="submit">Save profile</button></form></article><article className="panel settings-card"><PanelHeader title="WhatsApp integration" subtitle="Server configuration status" /><div className="integration-status"><span className="status-dot" /><div><strong>Webhook endpoint</strong><p>Configure <code>WHATSAPP_WEBHOOK_VERIFY_TOKEN</code>, <code>WHATSAPP_API_URL</code>, and optional <code>WHATSAPP_APP_SECRET</code> in the backend environment.</p></div></div><a className="secondary-button" href={`${API_BASE_URL}/api/health`} target="_blank" rel="noreferrer">Check API health</a></article></section></div>
 }
@@ -834,10 +1005,10 @@ function ProfilePage({ user, notify }) {
 
 export default function App() {
   const storedUser = useMemo(() => {
-    try { return JSON.parse(localStorage.getItem('salespilot_user') || 'null') } catch { return null }
+    try { return JSON.parse(localStorage.getItem('dealpulse_user') || localStorage.getItem('salespilot_user') || 'null') } catch { return null }
   }, [])
   const [user, setUser] = useState(storedUser)
-  const [tokenState, setTokenState] = useState(localStorage.getItem('salespilot_token'))
+  const [tokenState, setTokenState] = useState(localStorage.getItem('dealpulse_token') || localStorage.getItem('salespilot_token'))
   const [active, setActive] = useState('dashboard')
   const [toast, setToast] = useState('')
   const [sessionMessage, setSessionMessage] = useState('')
@@ -848,13 +1019,13 @@ export default function App() {
       setActive('dashboard')
       setSessionMessage('Your session expired. Please sign in again.')
     }
-    window.addEventListener('salespilot:session-expired', handleSessionExpired)
-    return () => window.removeEventListener('salespilot:session-expired', handleSessionExpired)
+    window.addEventListener('dealpulse:session-expired', handleSessionExpired)
+    return () => window.removeEventListener('dealpulse:session-expired', handleSessionExpired)
   }, [])
   const notify = (message) => setToast(message)
   const navigate = (page) => { setActive(page); window.scrollTo({ top: 0, behavior: 'smooth' }) }
-  const logout = () => { localStorage.removeItem('salespilot_token'); localStorage.removeItem('salespilot_user'); setUser(null); setTokenState(null); setActive('dashboard'); setSessionMessage('') }
-  if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(localStorage.getItem('salespilot_token')); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
+  const logout = () => { localStorage.removeItem('dealpulse_token'); localStorage.removeItem('dealpulse_user'); localStorage.removeItem('salespilot_token'); localStorage.removeItem('salespilot_user'); setUser(null); setTokenState(null); setActive('dashboard'); setSessionMessage('') }
+  if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(localStorage.getItem('dealpulse_token') || localStorage.getItem('salespilot_token')); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
   let page
   if (active === 'leads') page = <LeadsPage notify={notify} />
   else if (active === 'customers') page = <CustomersPage notify={notify} />

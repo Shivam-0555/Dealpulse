@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: salespilot-api
+    name: dealpulse-api
     runtime: node
     rootDir: backend
     buildCommand: npm ci

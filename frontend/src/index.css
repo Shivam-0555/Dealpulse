@@ -1,18 +1,18 @@
 :root {
-  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #f4f6f2;
-  background: #090b09;
+  font-family: Inter, "Aptos", "Segoe UI", ui-sans-serif, sans-serif;
+  color: #223b30;
+  background: #f5f1e7;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
-html { background: #090b09; }
-body { margin: 0; min-width: 320px; min-height: 100vh; background: #090b09; }
+html { background: #f5f1e7; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: #f5f1e7; }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-::selection { background: #c8f500; color: #10130f; }
+::selection { background: #d7e7d8; color: #173c2f; }
