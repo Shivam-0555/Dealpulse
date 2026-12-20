@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { clearAuthStorage, getAuthToken, getAuthUser, saveAuthSession, saveAuthUser } from './authStorage.js'
 import './App.css'
 
 const API_KEY = import.meta.env.VITE_API_KEY || ''
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 
 const api = async (path, options = {}) => {
-  const token = localStorage.getItem('dealpulse_token') || localStorage.getItem('salespilot_token')
+  const token = getAuthToken()
   let response
   try {
     response = await fetch(`${API_BASE_URL}/api${path}`, {
@@ -42,8 +43,7 @@ const api = async (path, options = {}) => {
   }
   if (!response.ok) {
     if (response.status === 401 && token) {
-      localStorage.removeItem('dealpulse_token')
-      localStorage.removeItem('dealpulse_user')
+      clearAuthStorage()
       window.dispatchEvent(new Event('dealpulse:session-expired'))
     }
     throw new Error(body.message || 'Request failed')
@@ -79,8 +79,7 @@ function Login({ onAuthenticated, sessionMessage }) {
     setBusy(true); setError('')
     try {
       const response = await api(`/auth/${mode}`, { method: 'POST', body: JSON.stringify(form) })
-      localStorage.setItem('dealpulse_token', response.data.token)
-      localStorage.setItem('dealpulse_user', JSON.stringify(response.data.user))
+      saveAuthSession(response.data.token, response.data.user)
       onAuthenticated(response.data.user)
     } catch (requestError) { setError(requestError.message) }
     finally { setBusy(false) }
@@ -463,6 +462,8 @@ function ConversationsPage({ notify }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
+  const [whatsappStatus, setWhatsappStatus] = useState(null)
+  const [whatsappStatusError, setWhatsappStatusError] = useState('')
   const [error, setError] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({ customerId: '', leadId: '', subject: '', status: 'Open' })
@@ -487,6 +488,17 @@ function ConversationsPage({ notify }) {
       setLoading(false)
     }
   }, [search, statusFilter])
+  useEffect(() => {
+    let cancelled = false
+    api('/whatsapp/status')
+      .then((response) => {
+        if (!cancelled) setWhatsappStatus(response.data)
+      })
+      .catch((requestError) => {
+        if (!cancelled) setWhatsappStatusError(requestError.message)
+      })
+    return () => { cancelled = true }
+  }, [])
   useEffect(() => {
     let cancelled = false
     const params = new URLSearchParams({ limit: '100' })
@@ -522,8 +534,37 @@ function ConversationsPage({ notify }) {
     setFormError('')
     setShowForm(true)
   }
-  const send = async (event) => {
+  const sendWhatsApp = async (event) => {
     event.preventDefault()
+    if (!selected || !text.trim()) return
+    if (!whatsappStatus?.outbound?.configured) {
+      setError('WhatsApp sending is not configured. Configure WHATSAPP_API_URL and WHATSAPP_API_TOKEN on the backend.')
+      return
+    }
+    if (!selected.customer?.phone) {
+      setError('This customer does not have a phone number for WhatsApp.')
+      return
+    }
+    setSending(true)
+    setError('')
+    try {
+      const response = await api('/whatsapp/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          to: selected.customer.phone,
+          text: text.trim(),
+          customerId: selected.customer._id,
+          conversationId: selected._id,
+        }),
+      })
+      setSelected(response.data.conversation)
+      setText('')
+      notify(response.message || 'WhatsApp provider accepted the message; delivery confirmation is pending')
+      load()
+    } catch (requestError) { setError(requestError.message) }
+    finally { setSending(false) }
+  }
+  const addCrmNote = async () => {
     if (!selected || !text.trim()) return
     setSending(true)
     setError('')
@@ -533,7 +574,9 @@ function ConversationsPage({ notify }) {
         body: JSON.stringify({ text: text.trim() }),
       })
       setSelected(response.data)
-      setText(''); notify('Message sent'); load()
+      setText('')
+      notify('CRM note added; not sent to WhatsApp')
+      load()
     } catch (requestError) { setError(requestError.message) }
     finally { setSending(false) }
   }
@@ -574,10 +617,22 @@ function ConversationsPage({ notify }) {
     }
   }
   const displayStatus = (status) => status === 'active' ? 'Open' : status === 'pending' ? 'Pending' : status === 'closed' ? 'Closed' : status
+  const messageLabel = (message) => {
+    if (message.status === 'manual') return 'CRM note · not sent to WhatsApp'
+    if (message.direction === 'inbound') return 'Received via WhatsApp'
+    if (message.status === 'accepted') return 'Accepted by WhatsApp · delivery pending'
+    if (message.status === 'delivered') return 'Delivered by WhatsApp'
+    if (message.status === 'read') return 'Read by recipient'
+    if (message.status === 'failed') return 'WhatsApp delivery failed'
+    if (message.status === 'sent') return 'Provider reported sent · delivery confirmation pending'
+    return `WhatsApp · ${message.status || 'status unknown'}`
+  }
   return (
     <div className="page">
       <PageHeader eyebrow="COMMUNICATION" title="Conversations" action={customers.length ? 'New conversation' : undefined} onAction={openCreate} />
       {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
+      {whatsappStatusError && <div className="inline-error" role="alert">Could not check WhatsApp configuration: {whatsappStatusError}</div>}
+      {whatsappStatus && !whatsappStatus.outbound.configured && <div className="integration-notice" role="status">WhatsApp sending is not configured. Set {whatsappStatus.outbound.missing.join(', ')} in the backend environment. CRM notes can still be added without sending externally.</div>}
       <div className="conversation-toolbar panel">
         <label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => { setLoading(true); setSearch(event.target.value) }} placeholder="Search customer, lead or message..." /></label>
         <div className="filters"><select value={statusFilter} onChange={(event) => { setLoading(true); setStatusFilter(event.target.value) }}><option value="">All statuses</option><option>Open</option><option>Pending</option><option>Closed</option></select></div>
@@ -609,11 +664,15 @@ function ConversationsPage({ notify }) {
               {selected.messages?.length ? selected.messages.map((message, index) => (
                 <div key={`${message.externalId || message.createdAt || index}`} className={`message ${message.direction}`}>
                   <p>{message.text}</p>
-                  <small>{message.status === 'manual' ? 'CRM manual message' : message.status} · {message.createdAt ? new Date(message.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : ''}</small>
+                  <small>{messageLabel(message)} · {message.createdAt ? new Date(message.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : ''}</small>
                 </div>
-              )) : <div className="empty-state"><strong>No messages yet</strong><p>Send the first manual CRM message.</p></div>}
+              )) : <div className="empty-state"><strong>No messages yet</strong><p>Send the first WhatsApp message or add a CRM-only note.</p></div>}
             </div>
-            <form className="message-form" onSubmit={send}><input required maxLength={5000} value={text} onChange={(event) => setText(event.target.value)} placeholder="Write a CRM message..." /><button className="primary-button" type="submit" disabled={sending}>{sending ? 'Sending...' : 'Send'}</button></form>
+            <form className="message-form" onSubmit={sendWhatsApp}>
+              <input required maxLength={5000} value={text} onChange={(event) => setText(event.target.value)} placeholder="Write a WhatsApp message or CRM note..." />
+              <button className="primary-button" type="submit" disabled={sending || !whatsappStatus?.outbound?.configured}>{sending ? 'Sending...' : 'Send WhatsApp'}</button>
+              <button className="secondary-button" type="button" onClick={addCrmNote} disabled={sending || !text.trim()}>{sending ? 'Saving...' : 'Add CRM note'}</button>
+            </form>
           </> : <div className="empty-state"><strong>Select a conversation</strong><p>Choose a conversation to view its complete message history.</p></div>}
         </section>
       </div>
@@ -992,11 +1051,62 @@ function AnalyticsPage() {
 function SettingsPage({ user, notify }) {
   const [profile, setProfile] = useState({ name: user?.name || '' })
   const [error, setError] = useState('')
+  const [whatsappStatus, setWhatsappStatus] = useState(null)
+  const [whatsappStatusError, setWhatsappStatusError] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    api('/whatsapp/status')
+      .then((response) => {
+        if (!cancelled) setWhatsappStatus(response.data)
+      })
+      .catch((requestError) => {
+        if (!cancelled) setWhatsappStatusError(requestError.message)
+      })
+    return () => { cancelled = true }
+  }, [])
   const submitProfile = async (event) => {
     event.preventDefault()
-    try { const response = await api('/auth/me', { method: 'PUT', body: JSON.stringify(profile) }); const updated = { ...user, name: response.data.name }; localStorage.setItem('dealpulse_user', JSON.stringify(updated)); notify('Profile updated'); window.location.reload() } catch (requestError) { setError(requestError.message) }
+    try { const response = await api('/auth/me', { method: 'PUT', body: JSON.stringify(profile) }); const updated = { ...user, name: response.data.name }; saveAuthUser(updated); notify('Profile updated'); window.location.reload() } catch (requestError) { setError(requestError.message) }
   }
-  return <div className="page"><section className="settings-grid"><article className="panel settings-card"><PanelHeader title="Profile" subtitle="Account information" /><form className="settings-form" onSubmit={submitProfile}><label>Full name<input value={profile.name} onChange={(event) => setProfile({ name: event.target.value })} /></label><label>Email<input value={user?.email || ''} disabled /></label>{error && <div className="inline-error">{error}</div>}<button className="primary-button" type="submit">Save profile</button></form></article><article className="panel settings-card"><PanelHeader title="WhatsApp integration" subtitle="Server configuration status" /><div className="integration-status"><span className="status-dot" /><div><strong>Webhook endpoint</strong><p>Configure <code>WHATSAPP_WEBHOOK_VERIFY_TOKEN</code>, <code>WHATSAPP_API_URL</code>, and optional <code>WHATSAPP_APP_SECRET</code> in the backend environment.</p></div></div><a className="secondary-button" href={`${API_BASE_URL}/api/health`} target="_blank" rel="noreferrer">Check API health</a></article></section></div>
+  return (
+    <div className="page">
+      <section className="settings-grid">
+        <article className="panel settings-card">
+          <PanelHeader title="Profile" subtitle="Account information" />
+          <form className="settings-form" onSubmit={submitProfile}>
+            <label>Full name<input value={profile.name} onChange={(event) => setProfile({ name: event.target.value })} /></label>
+            <label>Email<input value={user?.email || ''} disabled /></label>
+            {error && <div className="inline-error">{error}</div>}
+            <button className="primary-button" type="submit">Save profile</button>
+          </form>
+        </article>
+        <article className="panel settings-card">
+          <PanelHeader title="WhatsApp integration" subtitle="Backend configuration; secret values are never exposed" />
+          {whatsappStatusError
+            ? <div className="integration-status-error" role="alert">Could not check WhatsApp configuration: {whatsappStatusError}</div>
+            : !whatsappStatus
+              ? <div className="integration-status">Checking backend configuration...</div>
+              : <>
+                <div className="integration-status">
+                  <span className={`status-dot ${whatsappStatus.outbound.configured ? 'ready' : 'not-ready'}`} />
+                  <div>
+                    <strong>Outbound messages: {whatsappStatus.outbound.configured ? `Configured (${whatsappStatus.provider})` : 'Not configured'}</strong>
+                    <p>{whatsappStatus.outbound.configured ? 'Provider URL and token are set; connectivity has not been tested.' : `Missing: ${whatsappStatus.outbound.missing.join(', ')}`}</p>
+                  </div>
+                </div>
+                <div className="integration-status">
+                  <span className={`status-dot ${whatsappStatus.webhook.configured ? 'ready' : 'not-ready'}`} />
+                  <div>
+                    <strong>Inbound webhook: {whatsappStatus.webhook.configured ? 'Verification configured' : 'Not configured'}</strong>
+                    <p>{whatsappStatus.webhook.configured ? 'Webhook verification token is set.' : `Missing: ${whatsappStatus.webhook.missing.join(', ')}`} Signature verification: {whatsappStatus.webhook.signatureVerificationEnabled ? 'enabled' : 'not enabled (WHATSAPP_APP_SECRET)'}</p>
+                  </div>
+                </div>
+              </>}
+          <a className="secondary-button" href={`${API_BASE_URL}/api/health`} target="_blank" rel="noreferrer">Check API health</a>
+        </article>
+      </section>
+    </div>
+  )
 }
 
 function ProfilePage({ user, notify }) {
@@ -1005,10 +1115,10 @@ function ProfilePage({ user, notify }) {
 
 export default function App() {
   const storedUser = useMemo(() => {
-    try { return JSON.parse(localStorage.getItem('dealpulse_user') || localStorage.getItem('salespilot_user') || 'null') } catch { return null }
+    return getAuthUser()
   }, [])
   const [user, setUser] = useState(storedUser)
-  const [tokenState, setTokenState] = useState(localStorage.getItem('dealpulse_token') || localStorage.getItem('salespilot_token'))
+  const [tokenState, setTokenState] = useState(getAuthToken())
   const [active, setActive] = useState('dashboard')
   const [toast, setToast] = useState('')
   const [sessionMessage, setSessionMessage] = useState('')
@@ -1024,8 +1134,8 @@ export default function App() {
   }, [])
   const notify = (message) => setToast(message)
   const navigate = (page) => { setActive(page); window.scrollTo({ top: 0, behavior: 'smooth' }) }
-  const logout = () => { localStorage.removeItem('dealpulse_token'); localStorage.removeItem('dealpulse_user'); localStorage.removeItem('salespilot_token'); localStorage.removeItem('salespilot_user'); setUser(null); setTokenState(null); setActive('dashboard'); setSessionMessage('') }
-  if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(localStorage.getItem('dealpulse_token') || localStorage.getItem('salespilot_token')); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
+  const logout = () => { clearAuthStorage(); setUser(null); setTokenState(null); setActive('dashboard'); setSessionMessage('') }
+  if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(getAuthToken()); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
   let page
   if (active === 'leads') page = <LeadsPage notify={notify} />
   else if (active === 'customers') page = <CustomersPage notify={notify} />

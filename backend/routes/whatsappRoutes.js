@@ -1,5 +1,4 @@
 const express = require("express");
-const axios = require("axios");
 const crypto = require("crypto");
 const router = express.Router();
 const Customer = require("../models/Customer");
@@ -7,6 +6,7 @@ const Conversation = require("../models/Conversation");
 const Lead = require("../models/Lead");
 const apiAuth = require("../middleware/auth");
 const { AppError } = require("../middleware/errorHandler");
+const whatsappService = require("../services/whatsappService");
 
 router.get("/webhook", (req, res) => {
   const mode = req.query["hub.mode"];
@@ -25,6 +25,107 @@ router.get("/webhook", (req, res) => {
 });
 
 router.post("/webhook", async (req, res) => {
+  const provider = String(process.env.WHATSAPP_PROVIDER || "generic").trim().toLowerCase();
+  if (provider === "twilio") {
+    const webhookUrl = process.env.TWILIO_WEBHOOK_URL;
+    if (!process.env.TWILIO_AUTH_TOKEN || !webhookUrl) {
+      throw new AppError(
+        "Twilio webhook signature validation is not configured",
+        503,
+        "INTEGRATION_NOT_CONFIGURED",
+        {
+          missing: [
+            ...(!process.env.TWILIO_AUTH_TOKEN ? ["TWILIO_AUTH_TOKEN"] : []),
+            ...(!webhookUrl ? ["TWILIO_WEBHOOK_URL"] : []),
+          ],
+        }
+      );
+    }
+
+    if (!whatsappService.validateTwilioWebhook(req.get("x-twilio-signature"), webhookUrl, req.body || {})) {
+      throw new AppError("Invalid webhook signature", 403, "FORBIDDEN");
+    }
+
+    const body = req.body || {};
+    if (body.MessageSid && body.MessageStatus) {
+      const conversation = await Conversation.findOne({
+        "messages.externalId": body.MessageSid,
+      });
+      const messageRecord = conversation?.messages.find(
+        (item) => item.externalId === body.MessageSid
+      );
+      const status = whatsappService.normalizeTwilioStatus(body.MessageStatus);
+      if (messageRecord) {
+        messageRecord.status = status;
+        messageRecord.raw = {
+          ...(messageRecord.raw && typeof messageRecord.raw === "object"
+            ? messageRecord.raw
+            : {}),
+          statusCallback: body,
+        };
+        await conversation.save();
+      }
+      return res.status(200).json({
+        success: true,
+        message: "WhatsApp delivery status processed",
+        data: {
+          status,
+          ...(body.ErrorCode ? { errorCode: String(body.ErrorCode) } : {}),
+        },
+      });
+    }
+
+    const phone = String(body.From || "").replace(/^whatsapp:/i, "");
+    if (!phone) {
+      throw new AppError(
+        "Webhook payload does not contain a customer phone",
+        400,
+        "VALIDATION_ERROR"
+      );
+    }
+
+    const customer = await Customer.findOneAndUpdate(
+      { phone },
+      {
+        $set: { name: body.ProfileName || "" },
+        $setOnInsert: { phone },
+      },
+      { returnDocument: "after", upsert: true, runValidators: true }
+    );
+    let conversation = await Conversation.findOne({ customer: customer._id });
+    if (!conversation) {
+      conversation = await Conversation.create({
+        customer: customer._id,
+        channel: "whatsapp",
+        provider: "twilio",
+      });
+    }
+
+    const externalId = body.MessageSid || body.SmsMessageSid || "";
+    if (externalId && conversation.messages.some((item) => item.externalId === externalId)) {
+      return res.status(200).json({
+        success: true,
+        message: "WhatsApp webhook event already processed",
+        data: { customerId: customer._id, conversationId: conversation._id, duplicate: true },
+      });
+    }
+    conversation.channel = "whatsapp";
+    conversation.provider = "twilio";
+    conversation.messages.push({
+      externalId,
+      direction: "inbound",
+      text: String(body.Body || ""),
+      status: "received",
+      raw: body,
+    });
+    await conversation.save();
+    return res.status(200).json({
+      success: true,
+      message: "WhatsApp webhook processed",
+      data: { customerId: customer._id, conversationId: conversation._id },
+    });
+  }
+
   const appSecret = process.env.WHATSAPP_APP_SECRET;
   if (appSecret) {
     const signature = req.get("x-hub-signature-256");
@@ -134,6 +235,13 @@ router.post("/webhook", async (req, res) => {
   });
 });
 
+router.get("/status", apiAuth, (req, res) => {
+  res.status(200).json({
+    success: true,
+    data: whatsappService.getWhatsAppConfiguration(),
+  });
+});
+
 router.post("/send", apiAuth, async (req, res) => {
   const { to, text, customerId, conversationId } = req.body || {};
   if (!to || !text) {
@@ -180,30 +288,17 @@ router.post("/send", apiAuth, async (req, res) => {
     );
   }
 
-  if (!process.env.WHATSAPP_API_URL) {
+  const configuration = whatsappService.getWhatsAppConfiguration();
+  if (!configuration.outbound.configured) {
     throw new AppError(
-      "WHATSAPP_API_URL is required",
+      `WhatsApp outbound integration is not configured. Set ${configuration.outbound.missing.join(", ")}.`,
       503,
-      "INTEGRATION_NOT_CONFIGURED"
+      "INTEGRATION_NOT_CONFIGURED",
+      { missing: configuration.outbound.missing }
     );
   }
 
-  const response = await axios.post(
-    process.env.WHATSAPP_API_URL,
-    {
-      to: String(to),
-      text: String(text),
-    },
-    {
-      headers: {
-        Authorization: process.env.WHATSAPP_API_TOKEN
-          ? `Bearer ${process.env.WHATSAPP_API_TOKEN}`
-          : undefined,
-        "Content-Type": "application/json",
-      },
-      timeout: Number(process.env.WHATSAPP_TIMEOUT_MS) || 10000,
-    }
-  );
+  const response = await whatsappService.sendWhatsAppMessage({ to, text });
 
   if (!customer) {
     customer = await Customer.create({ phone: String(to) });
@@ -216,25 +311,33 @@ router.post("/send", apiAuth, async (req, res) => {
   if (!conversation) {
     conversation = await Conversation.create({
       customer: customer._id,
-      provider: process.env.WHATSAPP_PROVIDER || "generic",
+      provider: configuration.provider,
     });
   }
 
+  conversation.channel = "whatsapp";
+  conversation.provider = configuration.provider;
   conversation.messages.push({
     externalId: response.data?.messages?.[0]?.id || response.data?.id || "",
     direction: "outbound",
     text: String(text),
-    status: "sent",
+    status: configuration.provider === "twilio"
+      ? whatsappService.normalizeTwilioStatus(response.data?.status)
+      : "accepted",
     raw: response.data,
   });
   await conversation.save();
+  await conversation.populate("customer");
+  await conversation.populate("lead");
 
   res.status(200).json({
     success: true,
-    message: "WhatsApp message sent",
+    message: "WhatsApp provider accepted the message; delivery confirmation is pending",
     data: {
       providerResponse: response.data,
       conversationId: conversation._id,
+      conversation,
+      deliveryStatus: "pending",
     },
   });
 });
@@ -400,7 +503,14 @@ router.put("/conversations/:id", apiAuth, async (req, res) => {
     throw new AppError("At least one field is required", 400, "VALIDATION_ERROR");
   }
   const updates = {};
-  if (req.body.status !== undefined) updates.status = normalizeStatus(req.body.status);
+  if (req.body.status !== undefined) {
+    const normalizedStatus = normalizeStatus(req.body.status);
+    const requestedStatus = String(req.body.status).trim();
+    updates.status =
+      requestedStatus === requestedStatus.toLowerCase() && normalizedStatus !== "Open"
+        ? normalizedStatus.toLowerCase()
+        : normalizedStatus;
+  }
   if (req.body.subject !== undefined) {
     if (typeof req.body.subject !== "string" || req.body.subject.length > 160) {
       throw new AppError("Subject cannot exceed 160 characters", 400, "VALIDATION_ERROR");

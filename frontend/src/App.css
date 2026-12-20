@@ -496,7 +496,11 @@ tbody tr:last-child td { border-bottom: 0; }
 .settings-form input:disabled { background: #f0ede4; color: var(--muted); }
 .settings-form .primary-button { align-self: flex-start; }
 .integration-status { margin: 18px; display: flex; gap: 10px; }
-.status-dot { width: 10px; height: 10px; border-radius: 50%; background: #76d8a2; flex: none; margin-top: 4px; }
+.status-dot { width: 10px; height: 10px; border-radius: 50%; background: #c5c6bf; flex: none; margin-top: 4px; }
+.status-dot.ready { background: #76d8a2; }
+.status-dot.not-ready { background: #f5a43b; }
+.integration-notice { margin: 0 0 12px; padding: 12px 14px; border: 1px solid #e8c99e; border-radius: 9px; background: #fff3df; color: #825221; font-size: 12px; line-height: 1.5; }
+.integration-status-error { margin: 18px; color: #a53d36; font-size: 12px; line-height: 1.5; }
 .integration-status p { color: var(--muted); font-size: 11px; line-height: 1.6; }
 .integration-status code { background: #f0ede4; padding: 2px 4px; border-radius: 4px; color: #536457; }
 .settings-card > .secondary-button { margin: 0 18px 18px; }
@@ -559,7 +563,10 @@ tbody tr:last-child td { border-bottom: 0; }
   .conversation-toolbar .search-box { width: 100%; }
   .conversation-toolbar > span { margin-left: 0; }
   .conversation-list { max-height: 220px; }
-  .conversation-detail { min-height: 420px; }
+  .conversation-detail { min-height: 420px; grid-template-rows: auto minmax(300px,1fr) auto; }
+  .message-form { flex-wrap: wrap; }
+  .message-form input { flex: 1 0 100%; min-width: 0; height: 38px; }
+  .message-form button { flex: 1; }
   .intelligence-result { grid-template-columns: 1fr; }
   .score-ring { margin: auto; }
   .settings-grid { grid-template-columns: 1fr; }
