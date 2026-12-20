@@ -2,7 +2,7 @@
 
 Dealpulse is an end-to-end CRM for lead management, customer management, WhatsApp conversations, lead scoring, and AI-powered sales intelligence.
 
-## Requirements
+Public link: https://cz0mfrxx-3000.inc1.devtunnels.ms/ (anyone can access it).
 
 - Node.js 20.19.0 or newer (or 22.12.0 or newer)
 - MongoDB 7 or newer, or MongoDB Atlas
