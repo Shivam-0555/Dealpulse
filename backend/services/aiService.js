@@ -431,11 +431,28 @@ const buildLeadAnalysisMessages = (lead) => [
   },
 ];
 
-const getOllamaRequestConfig = () => ({
-  baseUrl: (process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/+$/, ""),
-  model: process.env.OLLAMA_MODEL || "qwen2.5:3b",
-  keepAlive: process.env.OLLAMA_KEEP_ALIVE || "10m",
-});
+const getOllamaRequestConfig = () => {
+  const baseUrl = (process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/+$/, "");
+  const hostname = new URL(baseUrl).hostname.toLowerCase();
+  const isLoopback =
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    /^127(?:\.\d{1,3}){3}$/.test(hostname);
+
+  if (process.env.NODE_ENV === "production" && isLoopback) {
+    throw new AppError(
+      "Ollama must use a remotely reachable URL in production",
+      503,
+      "INTEGRATION_NOT_CONFIGURED"
+    );
+  }
+
+  return {
+    baseUrl,
+    model: process.env.OLLAMA_MODEL || "qwen2.5:3b",
+    keepAlive: process.env.OLLAMA_KEEP_ALIVE || "10m",
+  };
+};
 
 const createOllamaAnalysisCacheKey = (lead) => {
   const { baseUrl, model } = getOllamaRequestConfig();

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { clearAuthStorage, getAuthToken, getAuthUser, saveAuthSession, saveAuthUser } from './authStorage.js'
 import './App.css'
 
-const API_KEY = import.meta.env.VITE_API_KEY || ''
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 
 const api = async (path, options = {}) => {
@@ -13,7 +12,6 @@ const api = async (path, options = {}) => {
       ...options,
       headers: {
         'Content-Type': 'application/json',
-        ...(API_KEY ? { 'x-api-key': API_KEY } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {}),
       },

@@ -1,9 +1,4 @@
 
-const dns = require("dns");
-
-// Configure DNS resolver before MongoDB connection
-dns.setServers(["8.8.8.8", "1.1.1.1"]);
-
 require("dotenv").config();
 
 const app = require("./app");
@@ -26,7 +21,6 @@ const startServer = async () => {
     console.error("Server startup failed", {
       name: error.name,
       code: error.code,
-      message: error.message,
     });
 
     process.exit(1);

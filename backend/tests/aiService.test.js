@@ -529,6 +529,31 @@ test("unavailable Ollama falls back to heuristic analysis, but invalid output re
   }
 });
 
+test("production Ollama loopback uses the visible rule-based fallback without a network request", async () => {
+  const originalPost = axios.post;
+  let requestMade = false;
+  axios.post = async () => {
+    requestMade = true;
+    throw new Error("A production loopback request should not be made");
+  };
+
+  try {
+    await withEnvironment({
+      NODE_ENV: "production",
+      OLLAMA_BASE_URL: "http://localhost:11434",
+    }, async () => {
+      const result = await scoreLead(lead, "ollama");
+      assert.equal(requestMade, false);
+      assert.equal(result.provider, "heuristic");
+      assert.equal(result.requestedProvider, "ollama");
+      assert.equal(result.fallback, true);
+      assert.match(result.fallbackReason, /Ollama is not configured or temporarily unavailable/);
+    });
+  } finally {
+    axios.post = originalPost;
+  }
+});
+
 test("lead schema accepts Ollama as the requested and producing provider", async () => {
   const document = new Lead({
     name: lead.name,

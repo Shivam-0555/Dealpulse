@@ -1,17 +1,17 @@
 
 const mongoose = require("mongoose");
 
+let connectionPromise;
+
 const connectDB = async () => {
   const mongoUri = process.env.MONGO_URI;
 
-  // Check MongoDB URI
   if (!mongoUri) {
-    throw new Error("MONGO_URI is required in .env");
+    throw new Error("MONGO_URI is required");
   }
 
   const trimmedUri = mongoUri.trim();
 
-  // Validate MongoDB URI
   if (
     !trimmedUri.startsWith("mongodb://") &&
     !trimmedUri.startsWith("mongodb+srv://")
@@ -19,24 +19,28 @@ const connectDB = async () => {
     throw new Error("Invalid MongoDB connection URI");
   }
 
-  try {
-    console.log("Connecting to MongoDB...");
+  if (mongoose.connection.readyState === 1) {
+    return mongoose;
+  }
+  if (mongoose.connection.readyState === 2 && connectionPromise) {
+    return connectionPromise;
+  }
 
-    await mongoose.connect(trimmedUri, {
-      serverSelectionTimeoutMS:
-        Number(process.env.MONGO_TIMEOUT_MS) || 10000,
+  connectionPromise = mongoose
+    .connect(trimmedUri, {
+      serverSelectionTimeoutMS: Number(process.env.MONGO_TIMEOUT_MS) || 10000,
+      maxPoolSize: Number(process.env.MONGO_MAX_POOL_SIZE) || 10,
+    })
+    .catch((error) => {
+      connectionPromise = undefined;
+      console.error("MongoDB connection failed", {
+        name: error.name,
+        code: error.code,
+      });
+      throw error;
     });
 
-    console.log("MongoDB connected successfully!");
-
-  } catch (error) {
-    console.error("MongoDB connection failed:");
-    console.error("Error name:", error.name);
-    console.error("Error code:", error.code);
-    console.error("Error message:", error.message);
-
-    throw error;
-  }
+  return connectionPromise;
 };
 
 module.exports = connectDB;

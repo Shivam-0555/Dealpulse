@@ -56,10 +56,17 @@ The frontend runs on `http://127.0.0.1:3000` and proxies `/api` to `http://127.0
 | Variable | Purpose |
 | --- | --- |
 | `MONGO_URI` | MongoDB or MongoDB Atlas connection URI |
+| `MONGO_TIMEOUT_MS` | MongoDB server selection timeout in milliseconds (default `10000`) |
+| `MONGO_MAX_POOL_SIZE` | Maximum MongoDB connections per backend process (default `10`) |
 | `JWT_SECRET` | Required secret used to sign authenticated sessions |
 | `JWT_EXPIRES_IN` | Session lifetime, for example `8h` |
-| `CORS_ORIGINS` | Comma-separated allowed frontend origins |
-| `API_KEY` | Optional legacy/shared API key; JWT is used when this is unset |
+| `CORS_ORIGINS` | Required in production; comma-separated exact frontend origins |
+| `TRUST_PROXY` | Express proxy trust setting; defaults to `1` in production |
+| `REQUEST_BODY_LIMIT` | JSON request body limit (default `1mb`) |
+| `RATE_LIMIT_ENABLED` | Set to `false` to disable the default in-process rate limiter |
+| `RATE_LIMIT_WINDOW_MS` | Rate-limit window in milliseconds (default `900000`) |
+| `RATE_LIMIT_MAX` | Maximum requests per window and process (default `300`) |
+| `API_KEY` | Optional legacy server-to-server shared key; never put it in a frontend variable |
 | `AI_PROVIDER` | `heuristic`, `openai`, `kipps`, or `ollama` |
 | `AI_TIMEOUT_MS` | OpenAI request timeout in milliseconds (default `15000`) |
 | `OPENAI_API_KEY` | OpenAI API key for real AI analysis |
@@ -82,7 +89,7 @@ The frontend runs on `http://127.0.0.1:3000` and proxies `/api` to `http://127.0
 | `TWILIO_WHATSAPP_NUMBER` | Sandbox sender, normally `whatsapp:+14155238886` |
 | `TWILIO_WEBHOOK_URL` | Exact public URL for `POST /api/whatsapp/webhook`, used for Twilio signature validation and status callbacks |
 
-Do not commit `.env` or `.env.local`. Lead analysis returns a complete, explicitly labeled rule-based assessment when the selected AI provider is missing or unavailable; malformed provider responses remain errors. WhatsApp integration failures are returned as errors.
+Do not commit `.env` or `.env.local`. In production, the backend requires a `JWT_SECRET` of at least 32 characters and `CORS_ORIGINS`. Lead analysis returns a complete, explicitly labeled rule-based assessment when the selected AI provider is missing or unavailable; malformed provider responses remain errors. A local Ollama URL is rejected in production and uses that visible fallback. WhatsApp integration failures are returned as errors.
 
 ## Test commands
 
@@ -99,6 +106,57 @@ npm run build
 
 ## Production deployment
 
+### Vercel frontend and Express backend
+
+Deploy these as **two Vercel projects** from the same repository:
+
+| Project | Vercel Root Directory | Build/output |
+| --- | --- | --- |
+| Frontend | `frontend` | Build: `npm run build`; output: `dist` |
+| Backend | `backend` | Node.js serverless function in `api/[...path].js` |
+
+1. Create a MongoDB Atlas database/user for this app. Use a least-privilege database user and configure Atlas Network Access to allow the backend's egress. Vercel egress IP availability depends on the plan; do not assume a fixed IP.
+2. Create both Vercel projects and choose their production domains. In the backend project, add the required environment variables below, then deploy:
+   - `NODE_ENV=production`
+   - `MONGO_URI` with the Atlas URI (keep it in Vercel backend environment settings only)
+   - `JWT_SECRET` with a randomly generated secret of at least 32 characters
+   - `CORS_ORIGINS` with the exact frontend origin, including `https://` and no path; comma-separate any additional trusted frontend origins
+3. Optionally set backend integrations and tuning variables in that same backend project. Set `AI_PROVIDER=heuristic` for the recommended production baseline; choose a hosted provider only when intentionally configured. Do not copy backend secrets into the frontend project.
+4. In the frontend project, set `VITE_API_BASE_URL` to the backend's HTTPS origin, with no trailing slash and no `/api` suffix (for example, `https://dealpulse-api.vercel.app`). Redeploy the frontend after changing it. The client calls `${VITE_API_BASE_URL}/api/...`.
+5. Check `https://<backend-domain>/api/health`; it should return HTTP 200 and `database: "connected"`. Then verify login, authenticated API requests, and browser CORS from the production frontend.
+
+The backend's Vercel handler connects to MongoDB before dispatching each request and reuses the process connection/pool where Vercel reuses the function instance. `server.js` remains the local development entry point. The frontend `.env.example` leaves `VITE_API_BASE_URL` empty for the local Vite proxy; its production value is a public URL, not a secret. The frontend does not accept a shared API key; user API calls use JWTs.
+
+The current backend has no file-upload or background-job implementation; application records are stored in MongoDB, not local disk. The built-in rate limiter uses per-process memory and is not a global Vercel-wide limit. Registration is public, and authenticated CRM records are not scoped to individual users or tenants; do not treat accounts as isolated workspaces without adding tenant-level authorization. Use a shared rate-limit store and durable object storage/queue if those features are added.
+
+#### Required backend production variables
+
+| Variable | Requirement |
+| --- | --- |
+| `NODE_ENV` | Set to `production` |
+| `MONGO_URI` | Atlas connection URI |
+| `JWT_SECRET` | Secret of at least 32 characters |
+| `CORS_ORIGINS` | Exact deployed frontend origin(s) |
+
+#### Optional backend variables and integrations
+
+| Variable(s) | Use |
+| --- | --- |
+| `JWT_EXPIRES_IN`, `MONGO_TIMEOUT_MS`, `MONGO_MAX_POOL_SIZE`, `TRUST_PROXY`, `REQUEST_BODY_LIMIT`, `RATE_LIMIT_*` | Session, database, proxy, body-size, and in-process rate-limit tuning |
+| `AI_PROVIDER` | Defaults to `heuristic`; select `heuristic`, `openai`, `kipps`, or `ollama` explicitly |
+| `AI_TIMEOUT_MS`, `OPENAI_API_KEY`, `OPENAI_API_URL`, `OPENAI_MODEL` | OpenAI provider configuration |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_MS`, `OLLAMA_KEEP_ALIVE` | Ollama; production must use a remotely reachable URL, not localhost |
+| `KIPPS_API_KEY`, `KIPPS_BASE_URL`, `KIPPS_SCORE_URL`, `KIPPS_TIMEOUT_MS` | Kipps.AI provider configuration |
+| `WHATSAPP_PROVIDER`, `WHATSAPP_TIMEOUT_MS`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_API_URL`, `WHATSAPP_API_TOKEN` | Generic/Meta WhatsApp configuration |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_NUMBER`, `TWILIO_WEBHOOK_URL` | Twilio outbound messaging and signed callbacks |
+| `API_KEY` | Legacy backend-only shared API key; leave unset when using frontend JWT authentication |
+
+#### Required frontend production variable
+
+| Variable | Requirement |
+| --- | --- |
+| `VITE_API_BASE_URL` | Backend origin, with no trailing slash or `/api` suffix |
+
 ### MongoDB Atlas and Render
 
 1. Create an Atlas database user with a strong password and grant it access only to the application database. Configure Atlas Network Access for the Render service's outbound IPs where available on your plan; otherwise choose an Atlas network policy appropriate to your threat model.
@@ -107,7 +165,7 @@ npm run build
 4. Set `CORS_ORIGINS` to the exact HTTPS Vercel origin (comma-separated if multiple origins are needed). The API refuses production startup if this is missing.
 5. Wait for `/api/health` to report both HTTP 200 and `database: "connected"` before connecting the frontend.
 
-### Vercel frontend
+### Vercel frontend with a Render backend
 
 1. Import the repository into Vercel and set the project root to `frontend`. Use `npm run build` as the build command and `dist` as the output directory.
 2. Set the build-time variable `VITE_API_BASE_URL` to the Render service origin, with no trailing slash or `/api` suffix (for example, `https://dealpulse-api.onrender.com`).
