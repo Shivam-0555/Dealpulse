@@ -242,6 +242,21 @@ test("Twilio send validates requests, stores accepted messages, and maps provide
     assert.equal(twilioOptions.statusCallback, process.env.TWILIO_WEBHOOK_URL);
     assert.equal(twilioResponse.data.sid, "SM-sdk-test");
 
+    let invalidNumberReachedTwilio = false;
+    await assert.rejects(
+      originalSendWhatsAppMessage(
+        { to: "not-a-phone-number", text: "Invalid recipient" },
+        {
+          twilioClientFactory: () => {
+            invalidNumberReachedTwilio = true;
+            throw new Error("Twilio must not be called for invalid numbers");
+          },
+        }
+      ),
+      (error) => error.statusCode === 400 && error.code === "VALIDATION_ERROR"
+    );
+    assert.equal(invalidNumberReachedTwilio, false);
+
     await assert.rejects(
       originalSendWhatsAppMessage(
         { to: "+15550000021", text: "Provider error" },
@@ -267,6 +282,18 @@ test("Twilio send validates requests, stores accepted messages, and maps provide
       body: JSON.stringify({ to: "+15550000021" }),
     });
     assert.equal(invalid.status, 400);
+    assert.equal(sendCalls, 0);
+
+    const invalidRecipient = await request("/api/whatsapp/send", {
+      method: "POST",
+      body: JSON.stringify({
+        to: "not-a-phone-number",
+        text: "This must not be sent",
+        customerId,
+      }),
+    });
+    assert.equal(invalidRecipient.status, 400);
+    assert.equal(invalidRecipient.body.code, "VALIDATION_ERROR");
     assert.equal(sendCalls, 0);
 
     const missingConversation = await request("/api/whatsapp/send", {
@@ -408,73 +435,74 @@ test("Twilio webhook validates signatures and stores inbound messages and status
   }
 });
 
-test("WhatsApp status reports configuration without exposing credentials", async () => {
+test("Twilio status reports missing configuration without exposing credentials", async () => {
   const previous = {
-    apiUrl: process.env.WHATSAPP_API_URL,
-    apiToken: process.env.WHATSAPP_API_TOKEN,
     provider: process.env.WHATSAPP_PROVIDER,
-    verifyToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN,
-    appSecret: process.env.WHATSAPP_APP_SECRET,
+    sid: process.env.TWILIO_ACCOUNT_SID,
+    token: process.env.TWILIO_AUTH_TOKEN,
+    number: process.env.TWILIO_WHATSAPP_NUMBER,
+    webhookUrl: process.env.TWILIO_WEBHOOK_URL,
   };
-  process.env.WHATSAPP_API_URL = "https://graph.facebook.com/vXX.X/phone-id/messages";
-  process.env.WHATSAPP_API_TOKEN = "test-token-value";
-  process.env.WHATSAPP_PROVIDER = "meta";
-  process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = "test-verify-value";
-  process.env.WHATSAPP_APP_SECRET = "test-app-secret";
+  process.env.WHATSAPP_PROVIDER = "twilio";
+  delete process.env.TWILIO_ACCOUNT_SID;
+  delete process.env.TWILIO_AUTH_TOKEN;
+  delete process.env.TWILIO_WHATSAPP_NUMBER;
+  delete process.env.TWILIO_WEBHOOK_URL;
 
   try {
     const status = await request("/api/whatsapp/status");
     assert.equal(status.status, 200);
-    assert.equal(status.body.data.provider, "meta");
-    assert.equal(status.body.data.outbound.configured, true);
-    assert.deepEqual(status.body.data.outbound.missing, []);
-    assert.equal(status.body.data.webhook.configured, true);
-    assert.equal(status.body.data.webhook.signatureVerificationEnabled, true);
-    assert.equal(JSON.stringify(status.body).includes("test-token-value"), false);
-    assert.equal(JSON.stringify(status.body).includes("test-app-secret"), false);
-  } finally {
-    if (previous.apiUrl === undefined) delete process.env.WHATSAPP_API_URL;
-    else process.env.WHATSAPP_API_URL = previous.apiUrl;
-    if (previous.apiToken === undefined) delete process.env.WHATSAPP_API_TOKEN;
-    else process.env.WHATSAPP_API_TOKEN = previous.apiToken;
-    if (previous.provider === undefined) delete process.env.WHATSAPP_PROVIDER;
-    else process.env.WHATSAPP_PROVIDER = previous.provider;
-    if (previous.verifyToken === undefined) delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
-    else process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = previous.verifyToken;
-    if (previous.appSecret === undefined) delete process.env.WHATSAPP_APP_SECRET;
-    else process.env.WHATSAPP_APP_SECRET = previous.appSecret;
-  }
-});
-
-test("WhatsApp status lists missing outbound and webhook configuration", async () => {
-  const previous = {
-    apiUrl: process.env.WHATSAPP_API_URL,
-    apiToken: process.env.WHATSAPP_API_TOKEN,
-    verifyToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN,
-  };
-  delete process.env.WHATSAPP_API_URL;
-  delete process.env.WHATSAPP_API_TOKEN;
-  delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
-
-  try {
-    const status = await request("/api/whatsapp/status");
-    assert.equal(status.status, 200);
+    assert.equal(status.body.data.provider, "twilio");
     assert.equal(status.body.data.outbound.configured, false);
     assert.deepEqual(status.body.data.outbound.missing, [
-      "WHATSAPP_API_URL",
-      "WHATSAPP_API_TOKEN",
+      "TWILIO_ACCOUNT_SID",
+      "TWILIO_AUTH_TOKEN",
+      "TWILIO_WHATSAPP_NUMBER",
     ]);
     assert.equal(status.body.data.webhook.configured, false);
     assert.deepEqual(status.body.data.webhook.missing, [
-      "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+      "TWILIO_AUTH_TOKEN",
+      "TWILIO_WEBHOOK_URL (must be an HTTPS URL)",
+    ]);
+    assert.equal(JSON.stringify(status.body).includes("test-auth-token"), false);
+
+    const notConfigured = await request("/api/whatsapp/send", {
+      method: "POST",
+      body: JSON.stringify({
+        to: "+15550000021",
+        text: "This must not be sent",
+        customerId,
+      }),
+    });
+    assert.equal(notConfigured.status, 503);
+    assert.equal(notConfigured.body.code, "INTEGRATION_NOT_CONFIGURED");
+    assert.deepEqual(notConfigured.body.details.missing, [
+      "TWILIO_ACCOUNT_SID",
+      "TWILIO_AUTH_TOKEN",
+      "TWILIO_WHATSAPP_NUMBER",
+    ]);
+
+    process.env.TWILIO_ACCOUNT_SID = "ACtest-account";
+    process.env.TWILIO_AUTH_TOKEN = "test-auth-token";
+    process.env.TWILIO_WHATSAPP_NUMBER = "not-a-phone-number";
+    process.env.TWILIO_WEBHOOK_URL = "https://public.example.test/api/whatsapp/webhook";
+    const invalidSenderStatus = await request("/api/whatsapp/status");
+    assert.equal(invalidSenderStatus.status, 200);
+    assert.equal(invalidSenderStatus.body.data.outbound.configured, false);
+    assert.deepEqual(invalidSenderStatus.body.data.outbound.missing, [
+      "TWILIO_WHATSAPP_NUMBER (must be a WhatsApp E.164 number)",
     ]);
   } finally {
-    if (previous.apiUrl === undefined) delete process.env.WHATSAPP_API_URL;
-    else process.env.WHATSAPP_API_URL = previous.apiUrl;
-    if (previous.apiToken === undefined) delete process.env.WHATSAPP_API_TOKEN;
-    else process.env.WHATSAPP_API_TOKEN = previous.apiToken;
-    if (previous.verifyToken === undefined) delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
-    else process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = previous.verifyToken;
+    for (const [key, envName] of Object.entries({
+      provider: "WHATSAPP_PROVIDER",
+      sid: "TWILIO_ACCOUNT_SID",
+      token: "TWILIO_AUTH_TOKEN",
+      number: "TWILIO_WHATSAPP_NUMBER",
+      webhookUrl: "TWILIO_WEBHOOK_URL",
+    })) {
+      if (previous[key] === undefined) delete process.env[envName];
+      else process.env[envName] = previous[key];
+    }
   }
 });
 
@@ -493,33 +521,7 @@ test("CRM conversations support create, manual messages, status, history, filter
   assert.equal(created.body.data.lead.name, "Linked Lead");
   const conversationId = created.body.data._id;
 
-  const previousApiUrl = process.env.WHATSAPP_API_URL;
-  const previousApiToken = process.env.WHATSAPP_API_TOKEN;
-  delete process.env.WHATSAPP_API_URL;
-  delete process.env.WHATSAPP_API_TOKEN;
   records.get(conversationId).customer = customerId;
-  try {
-    const notConfigured = await request("/api/whatsapp/send", {
-      method: "POST",
-      body: JSON.stringify({
-        to: "+15550000021",
-        text: "This must not be sent",
-        conversationId,
-      }),
-    });
-    assert.equal(notConfigured.status, 503);
-    assert.equal(notConfigured.body.code, "INTEGRATION_NOT_CONFIGURED");
-    assert.deepEqual(notConfigured.body.details.missing, [
-      "WHATSAPP_API_URL",
-      "WHATSAPP_API_TOKEN",
-    ]);
-  } finally {
-    if (previousApiUrl === undefined) delete process.env.WHATSAPP_API_URL;
-    else process.env.WHATSAPP_API_URL = previousApiUrl;
-    if (previousApiToken === undefined) delete process.env.WHATSAPP_API_TOKEN;
-    else process.env.WHATSAPP_API_TOKEN = previousApiToken;
-  }
-
   const message = await request(`/api/whatsapp/conversations/${conversationId}/messages`, {
     method: "POST",
     body: JSON.stringify({ text: "Following up on the evaluation." }),

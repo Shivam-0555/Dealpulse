@@ -1,33 +1,51 @@
-const axios = require("axios");
 const twilio = require("twilio");
 const { AppError } = require("../middleware/errorHandler");
 
 const getProvider = () =>
-  String(process.env.WHATSAPP_PROVIDER || "generic").trim().toLowerCase();
+  String(process.env.WHATSAPP_PROVIDER || "twilio").trim().toLowerCase();
+
+const isE164Number = (address) => {
+  const number = String(address || "").trim().replace(/^whatsapp:/i, "");
+  return /^\+[1-9]\d{1,14}$/.test(number);
+};
+
+const isHttpsUrl = (value) => {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+};
 
 const getWhatsAppConfiguration = () => {
   const provider = getProvider();
   const missingOutbound = [];
-  if (provider === "twilio") {
-    if (!process.env.TWILIO_ACCOUNT_SID) missingOutbound.push("TWILIO_ACCOUNT_SID");
-    if (!process.env.TWILIO_AUTH_TOKEN) missingOutbound.push("TWILIO_AUTH_TOKEN");
-    if (!process.env.TWILIO_WHATSAPP_NUMBER) missingOutbound.push("TWILIO_WHATSAPP_NUMBER");
-  } else {
-    if (!process.env.WHATSAPP_API_URL) missingOutbound.push("WHATSAPP_API_URL");
-    if (!process.env.WHATSAPP_API_TOKEN) missingOutbound.push("WHATSAPP_API_TOKEN");
-    if (!["meta", "generic"].includes(provider)) {
-      missingOutbound.push("WHATSAPP_PROVIDER (must be twilio, meta, or generic)");
-    }
+  if (provider !== "twilio") {
+    missingOutbound.push("WHATSAPP_PROVIDER (must be twilio)");
+  }
+  if (!process.env.TWILIO_ACCOUNT_SID?.trim()) {
+    missingOutbound.push("TWILIO_ACCOUNT_SID");
+  }
+  if (!process.env.TWILIO_AUTH_TOKEN?.trim()) {
+    missingOutbound.push("TWILIO_AUTH_TOKEN");
+  }
+  if (!process.env.TWILIO_WHATSAPP_NUMBER?.trim()) {
+    missingOutbound.push("TWILIO_WHATSAPP_NUMBER");
+  } else if (!isE164Number(process.env.TWILIO_WHATSAPP_NUMBER)) {
+    missingOutbound.push("TWILIO_WHATSAPP_NUMBER (must be a WhatsApp E.164 number)");
   }
 
-  const missingWebhook = provider === "twilio"
-    ? [
-        ...(!process.env.TWILIO_AUTH_TOKEN ? ["TWILIO_AUTH_TOKEN"] : []),
-        ...(!process.env.TWILIO_WEBHOOK_URL ? ["TWILIO_WEBHOOK_URL"] : []),
-      ]
-    : !process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
-      ? ["WHATSAPP_WEBHOOK_VERIFY_TOKEN"]
-      : [];
+  const webhookUrl = process.env.TWILIO_WEBHOOK_URL?.trim();
+  const missingWebhook = [];
+  if (provider !== "twilio") {
+    missingWebhook.push("WHATSAPP_PROVIDER (must be twilio)");
+  }
+  if (!process.env.TWILIO_AUTH_TOKEN?.trim()) {
+    missingWebhook.push("TWILIO_AUTH_TOKEN");
+  }
+  if (!webhookUrl || !isHttpsUrl(webhookUrl)) {
+    missingWebhook.push("TWILIO_WEBHOOK_URL (must be an HTTPS URL)");
+  }
 
   return {
     provider,
@@ -37,20 +55,22 @@ const getWhatsAppConfiguration = () => {
     },
     webhook: {
       configured: missingWebhook.length === 0,
-      signatureVerificationEnabled:
-        provider === "twilio"
-          ? Boolean(process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_WEBHOOK_URL)
-          : Boolean(process.env.WHATSAPP_APP_SECRET),
+      signatureVerificationEnabled: missingWebhook.length === 0,
       missing: missingWebhook,
     },
   };
 };
 
-const formatWhatsAppAddress = (address) => {
-  const value = String(address).trim();
-  return /^whatsapp:/i.test(value)
-    ? `whatsapp:${value.slice("whatsapp:".length)}`
-    : `whatsapp:${value}`;
+const formatWhatsAppAddress = (address, fieldName) => {
+  const number = String(address || "").trim().replace(/^whatsapp:/i, "");
+  if (!isE164Number(number)) {
+    throw new AppError(
+      `${fieldName} must be a valid E.164 phone number`,
+      400,
+      "VALIDATION_ERROR"
+    );
+  }
+  return `whatsapp:${number}`;
 };
 
 const sanitizeTwilioMessage = (message) => ({
@@ -61,64 +81,61 @@ const sanitizeTwilioMessage = (message) => ({
   to: message.to,
   body: message.body,
   errorCode: message.errorCode,
-  errorMessage: message.errorMessage,
 });
 
-const sendTwilioMessage = async ({ to, text }, clientFactory = twilio) => {
+const sendTwilioMessage = async ({ to, text }, clientFactory) => {
   const client = clientFactory(
-    process.env.TWILIO_ACCOUNT_SID,
-    process.env.TWILIO_AUTH_TOKEN,
+    process.env.TWILIO_ACCOUNT_SID.trim(),
+    process.env.TWILIO_AUTH_TOKEN.trim(),
     { timeout: Number(process.env.WHATSAPP_TIMEOUT_MS) || 10000 }
   );
   const options = {
-    from: formatWhatsAppAddress(process.env.TWILIO_WHATSAPP_NUMBER),
-    to: formatWhatsAppAddress(to),
-    body: String(text),
+    from: formatWhatsAppAddress(process.env.TWILIO_WHATSAPP_NUMBER, "TWILIO_WHATSAPP_NUMBER"),
+    to: formatWhatsAppAddress(to, "Recipient"),
+    body: text,
   };
-  if (process.env.TWILIO_WEBHOOK_URL) {
-    options.statusCallback = process.env.TWILIO_WEBHOOK_URL;
+  if (isHttpsUrl(process.env.TWILIO_WEBHOOK_URL || "")) {
+    options.statusCallback = process.env.TWILIO_WEBHOOK_URL.trim();
   }
   const message = await client.messages.create(options);
   return { data: sanitizeTwilioMessage(message) };
 };
 
-const sendLegacyMessage = async ({ to, text }, provider) => {
-  const requestBody = provider === "meta"
-    ? {
-        messaging_product: "whatsapp",
-        recipient_type: "individual",
-        to: String(to).replace(/\D/g, ""),
-        type: "text",
-        text: { preview_url: false, body: String(text) },
-      }
-    : { to: String(to), text: String(text) };
+const sendWhatsAppMessage = async (
+  { to, text },
+  { twilioClientFactory = twilio } = {}
+) => {
+  const configuration = getWhatsAppConfiguration();
+  if (!configuration.outbound.configured) {
+    throw new AppError(
+      `Twilio WhatsApp is not configured. Set ${configuration.outbound.missing.join(", ")}.`,
+      503,
+      "INTEGRATION_NOT_CONFIGURED",
+      { provider: "twilio", missing: configuration.outbound.missing }
+    );
+  }
+  if (typeof text !== "string" || !text.trim()) {
+    throw new AppError("Message text is required", 400, "VALIDATION_ERROR");
+  }
+  formatWhatsAppAddress(to, "Recipient");
 
-  const response = await axios.post(process.env.WHATSAPP_API_URL, requestBody, {
-    headers: {
-      Authorization: `Bearer ${process.env.WHATSAPP_API_TOKEN}`,
-      "Content-Type": "application/json",
-    },
-    timeout: Number(process.env.WHATSAPP_TIMEOUT_MS) || 10000,
-  });
-  return response;
-};
-
-const sendWhatsAppMessage = async ({ to, text }, { twilioClientFactory = twilio } = {}) => {
-  const provider = getProvider();
   try {
-    return provider === "twilio"
-      ? await sendTwilioMessage({ to, text }, twilioClientFactory)
-      : await sendLegacyMessage({ to, text }, provider);
+    return await sendTwilioMessage(
+      { to, text },
+      twilioClientFactory
+    );
   } catch (error) {
+    if (error instanceof AppError) throw error;
+
     const details = {};
-    if (provider === "twilio" && error.code) details.providerCode = error.code;
-    const upstreamStatus = error.response?.status || error.status;
+    if (error.code) details.providerCode = error.code;
+    const upstreamStatus = error.response?.status || error.statusCode || error.status;
     if (upstreamStatus) details.upstreamStatus = upstreamStatus;
     throw new AppError(
-      "WhatsApp provider could not accept the message",
+      "Twilio could not accept the WhatsApp message",
       502,
       "WHATSAPP_PROVIDER_ERROR",
-      Object.keys(details).length ? { provider, ...details } : { provider }
+      Object.keys(details).length ? { provider: "twilio", ...details } : { provider: "twilio" }
     );
   }
 };
@@ -127,7 +144,8 @@ const validateTwilioWebhook = (signature, url, params) =>
   Boolean(
     process.env.TWILIO_AUTH_TOKEN &&
       signature &&
-      twilio.validateRequest(process.env.TWILIO_AUTH_TOKEN, signature, url, params)
+      isHttpsUrl(url) &&
+      twilio.validateRequest(process.env.TWILIO_AUTH_TOKEN.trim(), signature, url, params)
   );
 
 const normalizeTwilioStatus = (status) => {
@@ -148,6 +166,7 @@ const normalizeTwilioStatus = (status) => {
 
 module.exports = {
   getWhatsAppConfiguration,
+  isValidWhatsAppNumber: isE164Number,
   normalizeTwilioStatus,
   sendWhatsAppMessage,
   validateTwilioWebhook,

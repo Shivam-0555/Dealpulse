@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
 const jwt = require("jsonwebtoken");
+const twilio = require("twilio");
 
 process.env.NODE_ENV = "test";
 process.env.RATE_LIMIT_ENABLED = "false";
@@ -370,134 +370,129 @@ test("protected API fails closed without configured authentication", async () =>
   }
 });
 
-test("WhatsApp webhook stores a customer and conversation", async () => {
-  const webhookPayload = {
-    object: "whatsapp_business_account",
-    entry: [
-      {
-        changes: [
-          {
-            value: {
-              contacts: [{ profile: { name: "Test Customer" } }],
-              messages: [
-                {
-                  id: "dealpulse-test-message",
-                  from: "+15550000002",
-                  text: { body: "I want a demo" },
-                },
-              ],
-            },
-          },
-        ],
-      },
-    ],
+test("Twilio webhook stores customer messages, handles duplicates and updates delivery", async () => {
+  const previous = {
+    provider: process.env.WHATSAPP_PROVIDER,
+    sid: process.env.TWILIO_ACCOUNT_SID,
+    token: process.env.TWILIO_AUTH_TOKEN,
+    number: process.env.TWILIO_WHATSAPP_NUMBER,
+    webhookUrl: process.env.TWILIO_WEBHOOK_URL,
   };
-  const rawPayload = JSON.stringify(webhookPayload);
-  const previousAppSecret = process.env.WHATSAPP_APP_SECRET;
-  process.env.WHATSAPP_APP_SECRET = "integration-webhook-secret";
-  let webhook;
-  try {
-    const invalidSignature = await http("/api/whatsapp/webhook", {
+  const authToken = "twilio-integration-test-token";
+  const webhookUrl = "https://public.example.test/api/whatsapp/webhook";
+  process.env.WHATSAPP_PROVIDER = "twilio";
+  process.env.TWILIO_ACCOUNT_SID = "ACintegration-test";
+  process.env.TWILIO_AUTH_TOKEN = authToken;
+  process.env.TWILIO_WHATSAPP_NUMBER = "whatsapp:+14155238886";
+  process.env.TWILIO_WEBHOOK_URL = webhookUrl;
+
+  const postWebhook = (fields, signature) =>
+    http("/api/whatsapp/webhook", {
       method: "POST",
-      body: rawPayload,
-      headers: { "x-hub-signature-256": `sha256=${"0".repeat(64)}` },
+      body: new URLSearchParams(fields).toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-Twilio-Signature": signature,
+      },
     });
+  const signWebhook = (fields) =>
+    twilio.getExpectedTwilioSignature(authToken, webhookUrl, fields);
+
+  try {
+    const incoming = {
+      AccountSid: "ACintegration-test",
+      From: "whatsapp:+15550000002",
+      To: "whatsapp:+14155238886",
+      MessageSid: "SM-dealpulse-integration-test",
+      ProfileName: "Test Customer",
+      Body: "I want a demo",
+    };
+    const invalidSignature = await postWebhook(incoming, "invalid-signature");
     assert.equal(invalidSignature.status, 403);
 
-    const signature = `sha256=${crypto
-      .createHmac("sha256", process.env.WHATSAPP_APP_SECRET)
-      .update(rawPayload)
-      .digest("hex")}`;
-    webhook = await http("/api/whatsapp/webhook", {
-      method: "POST",
-      body: rawPayload,
-      headers: { "x-hub-signature-256": signature },
-    });
-  } finally {
-    if (previousAppSecret === undefined) delete process.env.WHATSAPP_APP_SECRET;
-    else process.env.WHATSAPP_APP_SECRET = previousAppSecret;
-  }
-  assert.equal(webhook.status, 200);
+    const webhook = await postWebhook(incoming, signWebhook(incoming));
+    assert.equal(webhook.status, 200);
 
-  const conversations = await http("/api/whatsapp/conversations");
-  assert.equal(conversations.status, 200);
-  assert.equal(conversations.body.data.length >= 1, true);
+    const conversations = await http("/api/whatsapp/conversations");
+    assert.equal(conversations.status, 200);
+    assert.equal(conversations.body.data.length >= 1, true);
 
-  const conversationId = webhook.body.data.conversationId;
-  const conversation = await http(`/api/whatsapp/conversations/${conversationId}`);
-  assert.equal(conversation.status, 200);
-  assert.equal(conversation.body.data.messages[0].text, "I want a demo");
+    const conversationId = webhook.body.data.conversationId;
+    const conversation = await http(`/api/whatsapp/conversations/${conversationId}`);
+    assert.equal(conversation.status, 200);
+    assert.equal(conversation.body.data.messages[0].text, "I want a demo");
+    assert.equal(conversation.body.data.provider, "twilio");
 
-  const missingConversation = await http("/api/whatsapp/send", {
-    method: "POST",
-    body: JSON.stringify({
-      to: "+15550000002",
-      text: "Test message",
-      conversationId: "000000000000000000000000",
-    }),
-  });
-  assert.equal(missingConversation.status, 404);
-  assert.equal(missingConversation.body.code, "CONVERSATION_NOT_FOUND");
-
-  const updatedConversation = await http(`/api/whatsapp/conversations/${conversationId}`, {
-    method: "PUT",
-    body: JSON.stringify({ status: "pending" }),
-  });
-  assert.equal(updatedConversation.status, 200);
-  assert.equal(updatedConversation.body.data.status, "pending");
-
-  const oldWhatsAppUrl = process.env.WHATSAPP_API_URL;
-  delete process.env.WHATSAPP_API_URL;
-  try {
-    const notConfigured = await http("/api/whatsapp/send", {
+    const missingConversation = await http("/api/whatsapp/send", {
       method: "POST",
       body: JSON.stringify({
         to: "+15550000002",
         text: "Test message",
-        conversationId,
+        conversationId: "000000000000000000000000",
       }),
     });
-    assert.equal(notConfigured.status, 503);
-    assert.equal(notConfigured.body.code, "INTEGRATION_NOT_CONFIGURED");
+    assert.equal(missingConversation.status, 404);
+    assert.equal(missingConversation.body.code, "CONVERSATION_NOT_FOUND");
+
+    const updatedConversation = await http(`/api/whatsapp/conversations/${conversationId}`, {
+      method: "PUT",
+      body: JSON.stringify({ status: "pending" }),
+    });
+    assert.equal(updatedConversation.status, 200);
+    assert.equal(updatedConversation.body.data.status, "pending");
+
+    const duplicate = await postWebhook(incoming, signWebhook(incoming));
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.body.data.duplicate, true);
+
+    const statusFields = {
+      AccountSid: "ACintegration-test",
+      MessageSid: incoming.MessageSid,
+      MessageStatus: "delivered",
+    };
+    const status = await postWebhook(statusFields, signWebhook(statusFields));
+    assert.equal(status.status, 200);
+    assert.equal(status.body.data.status, "delivered");
+
+    const savedSid = process.env.TWILIO_ACCOUNT_SID;
+    const savedToken = process.env.TWILIO_AUTH_TOKEN;
+    const savedNumber = process.env.TWILIO_WHATSAPP_NUMBER;
+    delete process.env.TWILIO_ACCOUNT_SID;
+    delete process.env.TWILIO_AUTH_TOKEN;
+    delete process.env.TWILIO_WHATSAPP_NUMBER;
+    try {
+      const notConfigured = await http("/api/whatsapp/send", {
+        method: "POST",
+        body: JSON.stringify({
+          to: "+15550000002",
+          text: "This must not be sent",
+          conversationId,
+        }),
+      });
+      assert.equal(notConfigured.status, 503);
+      assert.equal(notConfigured.body.code, "INTEGRATION_NOT_CONFIGURED");
+      assert.deepEqual(notConfigured.body.details.missing, [
+        "TWILIO_ACCOUNT_SID",
+        "TWILIO_AUTH_TOKEN",
+        "TWILIO_WHATSAPP_NUMBER",
+      ]);
+    } finally {
+      process.env.TWILIO_ACCOUNT_SID = savedSid;
+      process.env.TWILIO_AUTH_TOKEN = savedToken;
+      process.env.TWILIO_WHATSAPP_NUMBER = savedNumber;
+    }
   } finally {
-    if (oldWhatsAppUrl === undefined) delete process.env.WHATSAPP_API_URL;
-    else process.env.WHATSAPP_API_URL = oldWhatsAppUrl;
+    for (const [key, envName] of Object.entries({
+      provider: "WHATSAPP_PROVIDER",
+      sid: "TWILIO_ACCOUNT_SID",
+      token: "TWILIO_AUTH_TOKEN",
+      number: "TWILIO_WHATSAPP_NUMBER",
+      webhookUrl: "TWILIO_WEBHOOK_URL",
+    })) {
+      if (previous[key] === undefined) delete process.env[envName];
+      else process.env[envName] = previous[key];
+    }
   }
-
-  const duplicate = await http("/api/whatsapp/webhook", {
-    method: "POST",
-    body: JSON.stringify({
-      entry: [{
-        changes: [{
-          value: {
-            contacts: [{ profile: { name: "Test Customer" } }],
-            messages: [{
-              id: "dealpulse-test-message",
-              from: "+15550000002",
-              text: { body: "I want a demo" },
-            }],
-          },
-        }],
-      }],
-    }),
-  });
-  assert.equal(duplicate.status, 200);
-  assert.equal(duplicate.body.data.duplicate, true);
-
-  const status = await http("/api/whatsapp/webhook", {
-    method: "POST",
-    body: JSON.stringify({
-      entry: [{
-        changes: [{
-          value: {
-            statuses: [{ id: "dealpulse-test-message", status: "delivered" }],
-          },
-        }],
-      }],
-    }),
-  });
-  assert.equal(status.status, 200);
-  assert.equal(status.body.data.status, "delivered");
 });
 
 test("authentication, protected customer CRUD, and lead intelligence work", async () => {

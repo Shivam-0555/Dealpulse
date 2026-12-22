@@ -536,7 +536,10 @@ function ConversationsPage({ notify }) {
     event.preventDefault()
     if (!selected || !text.trim()) return
     if (!whatsappStatus?.outbound?.configured) {
-      setError('WhatsApp sending is not configured. Configure WHATSAPP_API_URL and WHATSAPP_API_TOKEN on the backend.')
+      const missing = whatsappStatus?.outbound?.missing || []
+      setError(missing.length
+        ? `Twilio WhatsApp is not configured. Missing: ${missing.join(', ')}`
+        : 'Twilio WhatsApp configuration is unavailable. Check the backend settings.')
       return
     }
     if (!selected.customer?.phone) {
@@ -557,7 +560,7 @@ function ConversationsPage({ notify }) {
       })
       setSelected(response.data.conversation)
       setText('')
-      notify(response.message || 'WhatsApp provider accepted the message; delivery confirmation is pending')
+      notify(response.message || 'Twilio accepted the message; delivery confirmation is pending')
       load()
     } catch (requestError) { setError(requestError.message) }
     finally { setSending(false) }
@@ -618,7 +621,7 @@ function ConversationsPage({ notify }) {
   const messageLabel = (message) => {
     if (message.status === 'manual') return 'CRM note · not sent to WhatsApp'
     if (message.direction === 'inbound') return 'Received via WhatsApp'
-    if (message.status === 'accepted') return 'Accepted by WhatsApp · delivery pending'
+    if (message.status === 'accepted') return 'Accepted by Twilio · delivery pending'
     if (message.status === 'delivered') return 'Delivered by WhatsApp'
     if (message.status === 'read') return 'Read by recipient'
     if (message.status === 'failed') return 'WhatsApp delivery failed'
@@ -630,7 +633,7 @@ function ConversationsPage({ notify }) {
       <PageHeader eyebrow="COMMUNICATION" title="Conversations" action={customers.length ? 'New conversation' : undefined} onAction={openCreate} />
       {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
       {whatsappStatusError && <div className="inline-error" role="alert">Could not check WhatsApp configuration: {whatsappStatusError}</div>}
-      {whatsappStatus && !whatsappStatus.outbound.configured && <div className="integration-notice" role="status">WhatsApp sending is not configured. Set {whatsappStatus.outbound.missing.join(', ')} in the backend environment. CRM notes can still be added without sending externally.</div>}
+      {whatsappStatus && !whatsappStatus.outbound.configured && <div className="integration-notice" role="status">Twilio WhatsApp sending is not configured. Set {whatsappStatus.outbound.missing.join(', ')} in the backend environment. CRM notes can still be added without sending externally.</div>}
       <div className="conversation-toolbar panel">
         <label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => { setLoading(true); setSearch(event.target.value) }} placeholder="Search customer, lead or message..." /></label>
         <div className="filters"><select value={statusFilter} onChange={(event) => { setLoading(true); setStatusFilter(event.target.value) }}><option value="">All statuses</option><option>Open</option><option>Pending</option><option>Closed</option></select></div>
@@ -1089,14 +1092,14 @@ function SettingsPage({ user, notify }) {
                   <span className={`status-dot ${whatsappStatus.outbound.configured ? 'ready' : 'not-ready'}`} />
                   <div>
                     <strong>Outbound messages: {whatsappStatus.outbound.configured ? `Configured (${whatsappStatus.provider})` : 'Not configured'}</strong>
-                    <p>{whatsappStatus.outbound.configured ? 'Provider URL and token are set; connectivity has not been tested.' : `Missing: ${whatsappStatus.outbound.missing.join(', ')}`}</p>
+                    <p>{whatsappStatus.outbound.configured ? 'Twilio credentials and sender are set; connectivity has not been tested.' : `Missing: ${whatsappStatus.outbound.missing.join(', ')}`}</p>
                   </div>
                 </div>
                 <div className="integration-status">
                   <span className={`status-dot ${whatsappStatus.webhook.configured ? 'ready' : 'not-ready'}`} />
                   <div>
-                    <strong>Inbound webhook: {whatsappStatus.webhook.configured ? 'Verification configured' : 'Not configured'}</strong>
-                    <p>{whatsappStatus.webhook.configured ? 'Webhook verification token is set.' : `Missing: ${whatsappStatus.webhook.missing.join(', ')}`} Signature verification: {whatsappStatus.webhook.signatureVerificationEnabled ? 'enabled' : 'not enabled (WHATSAPP_APP_SECRET)'}</p>
+                    <strong>Inbound webhook: {whatsappStatus.webhook.configured ? 'Twilio signature verification configured' : 'Not configured'}</strong>
+                    <p>{whatsappStatus.webhook.configured ? 'TWILIO_WEBHOOK_URL is set.' : `Missing: ${whatsappStatus.webhook.missing.join(', ')}`} Signature verification: {whatsappStatus.webhook.signatureVerificationEnabled ? 'enabled' : 'disabled'}</p>
                   </div>
                 </div>
               </>}
