@@ -1,15 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const http = require("node:http");
 process.env.NODE_ENV = "test";
 process.env.RATE_LIMIT_ENABLED = "false";
 process.env.JWT_SECRET = "unit-test-secret-at-least-32-characters";
 
 const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 const User = require("../models/User");
 const Lead = require("../models/Lead");
 const FollowUp = require("../models/FollowUp");
 const { requireAuth } = require("../middleware/auth");
 const app = require("../app");
+const authHandler = require("../api/auth/[action]");
 
 const userId = "000000000000000000000001";
 
@@ -21,6 +24,39 @@ const authenticate = (token) =>
     };
     requireAuth(req, {}, (error) => resolve({ error, user: req.user }));
   });
+
+test("nested Vercel auth routes reach Express and handle CORS preflight", async () => {
+  const previousReadyState = mongoose.connection.readyState;
+  mongoose.connection.readyState = 1;
+  const server = http.createServer(authHandler);
+
+  try {
+    await new Promise((resolve) => server.listen(0, resolve));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const origin = "https://dealpulse-ulkv.vercel.app";
+
+    const preflight = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+
+    const unauthenticated = await fetch(`${baseUrl}/api/auth/me`);
+    assert.equal(unauthenticated.status, 401);
+    assert.equal(
+      (await unauthenticated.json()).message,
+      "Authentication is required"
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    mongoose.connection.readyState = previousReadyState;
+  }
+});
 
 test("requireAuth verifies login-style tokens with JWT_SECRET and loads the matching user", async () => {
   const previousFindById = User.findById;
