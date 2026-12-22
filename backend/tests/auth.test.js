@@ -12,7 +12,6 @@ const Lead = require("../models/Lead");
 const FollowUp = require("../models/FollowUp");
 const { requireAuth } = require("../middleware/auth");
 const app = require("../app");
-const nestedApiHandler = require("../api/[resource]/[...path]");
 
 const userId = "000000000000000000000001";
 
@@ -25,10 +24,10 @@ const authenticate = (token) =>
     requireAuth(req, {}, (error) => resolve({ error, user: req.user }));
   });
 
-test("nested Vercel API routes reach Express and handle CORS preflight", async () => {
+test("Express handles nested API routes and CORS preflight", async () => {
   const previousReadyState = mongoose.connection.readyState;
   mongoose.connection.readyState = 1;
-  const server = http.createServer(nestedApiHandler);
+  const server = http.createServer(app);
 
   try {
     await new Promise((resolve) => server.listen(0, resolve));

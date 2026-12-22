@@ -37,6 +37,25 @@ app.use(
     credentials: true,
   })
 );
+if (process.env.VERCEL) {
+  const connectDB = require("./config/db");
+  app.use(async (req, res, next) => {
+    try {
+      await connectDB();
+      return next();
+    } catch (error) {
+      console.error("Serverless request initialization failed", {
+        name: error.name,
+        code: error.code,
+      });
+      return res.status(503).json({
+        success: false,
+        code: "DATABASE_UNAVAILABLE",
+        message: "Database is unavailable",
+      });
+    }
+  });
+}
 app.use(
   express.json({
     limit: process.env.REQUEST_BODY_LIMIT || "1mb",

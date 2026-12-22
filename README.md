@@ -113,7 +113,7 @@ Deploy these as **two Vercel projects** from the same repository:
 | Project | Vercel Root Directory | Build/output |
 | --- | --- | --- |
 | Frontend | `frontend` | Build: `npm run build`; output: `dist` |
-| Backend | `backend` | Node.js serverless function in `api/[...path].js` |
+| Backend | `backend` | Express app in `app.js`; Vercel auto-detects the function |
 
 1. Create a MongoDB Atlas database/user for this app. Use a least-privilege database user and configure Atlas Network Access to allow the backend's egress. Vercel egress IP availability depends on the plan; do not assume a fixed IP.
 2. Create both Vercel projects and choose their production domains. In the backend project, add the required environment variables below, then deploy:
@@ -125,7 +125,7 @@ Deploy these as **two Vercel projects** from the same repository:
 4. In the frontend project, set `VITE_API_BASE_URL` to the backend's HTTPS origin, with no trailing slash and no `/api` suffix (for example, `https://dealpulse-api.vercel.app`). Redeploy the frontend after changing it. The client calls `${VITE_API_BASE_URL}/api/...`.
 5. Check `https://<backend-domain>/api/health`; it should return HTTP 200 and `database: "connected"`. Then verify login, authenticated API requests, and browser CORS from the production frontend.
 
-The backend's Vercel handler connects to MongoDB before dispatching each request and reuses the process connection/pool where Vercel reuses the function instance. `server.js` remains the local development entry point. The frontend `.env.example` leaves `VITE_API_BASE_URL` empty for the local Vite proxy; its production value is a public URL, not a secret. The frontend does not accept a shared API key; user API calls use JWTs.
+The backend's Express app is deployed as a single Vercel function, so Express handles both single- and multi-segment `/api/...` routes. A Vercel-only middleware connects to MongoDB before routing each request and reuses the process connection/pool where Vercel reuses the function instance. `backend/vercel.json` enables Fluid compute to improve instance reuse. `server.js` remains the local development entry point. The frontend `.env.example` leaves `VITE_API_BASE_URL` empty for the local Vite proxy; its production value is a public URL, not a secret. The frontend does not accept a shared API key; user API calls use JWTs.
 
 The current backend has no file-upload or background-job implementation; application records are stored in MongoDB, not local disk. The built-in rate limiter uses per-process memory and is not a global Vercel-wide limit. Registration is public, and authenticated CRM records are not scoped to individual users or tenants; do not treat accounts as isolated workspaces without adding tenant-level authorization. Use a shared rate-limit store and durable object storage/queue if those features are added.
 
