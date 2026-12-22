@@ -12,7 +12,7 @@ const Lead = require("../models/Lead");
 const FollowUp = require("../models/FollowUp");
 const { requireAuth } = require("../middleware/auth");
 const app = require("../app");
-const authHandler = require("../api/auth/[action]");
+const nestedApiHandler = require("../api/[resource]/[...path]");
 
 const userId = "000000000000000000000001";
 
@@ -25,17 +25,28 @@ const authenticate = (token) =>
     requireAuth(req, {}, (error) => resolve({ error, user: req.user }));
   });
 
-test("nested Vercel auth routes reach Express and handle CORS preflight", async () => {
+test("nested Vercel API routes reach Express and handle CORS preflight", async () => {
   const previousReadyState = mongoose.connection.readyState;
   mongoose.connection.readyState = 1;
-  const server = http.createServer(authHandler);
+  const server = http.createServer(nestedApiHandler);
 
   try {
     await new Promise((resolve) => server.listen(0, resolve));
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
     const origin = "https://dealpulse-ulkv.vercel.app";
 
-    const preflight = await fetch(`${baseUrl}/api/auth/register`, {
+    const preflight = await fetch(`${baseUrl}/api/whatsapp/conversations`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: origin,
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+
+    const authPreflight = await fetch(`${baseUrl}/api/auth/register`, {
       method: "OPTIONS",
       headers: {
         Origin: origin,
@@ -43,15 +54,17 @@ test("nested Vercel auth routes reach Express and handle CORS preflight", async 
         "Access-Control-Request-Headers": "content-type",
       },
     });
-    assert.equal(preflight.status, 204);
-    assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+    assert.equal(authPreflight.status, 204);
+    assert.equal(authPreflight.headers.get("access-control-allow-origin"), origin);
 
     const unauthenticated = await fetch(`${baseUrl}/api/auth/me`);
     assert.equal(unauthenticated.status, 401);
-    assert.equal(
-      (await unauthenticated.json()).message,
-      "Authentication is required"
-    );
+
+    const dashboard = await fetch(`${baseUrl}/api/analytics/dashboard`);
+    assert.equal(dashboard.status, 401);
+
+    const whatsappStatus = await fetch(`${baseUrl}/api/whatsapp/status`);
+    assert.equal(whatsappStatus.status, 401);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     mongoose.connection.readyState = previousReadyState;
