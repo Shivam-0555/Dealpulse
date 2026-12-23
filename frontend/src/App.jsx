@@ -155,23 +155,27 @@ function Toast({ message, onClose }) {
   return message ? <div className="toast">{message}</div> : null
 }
 
+function LoadingState({ label }) {
+  return <div className="loading-skeleton" role="status" aria-label={label}><span /><span /><span /></div>
+}
+
 function StatCard({ label, value, detail, tone }) {
   return <article className="stat-card"><div className={`stat-icon ${tone}`}><Icon name={tone === 'pink' ? 'spark' : tone === 'green' ? 'arrow' : 'users'} /></div><strong>{value}</strong><p>{label}</p>{detail && <small>{detail}</small>}</article>
 }
 
-function Dashboard({ onNavigate }) {
+function Dashboard({ onNavigate, active }) {
   const [analytics, setAnalytics] = useState(null)
   const [leads, setLeads] = useState([])
   const [error, setError] = useState('')
   const load = useCallback(() => {
     Promise.all([api('/analytics/dashboard'), api('/leads?limit=8&sortBy=createdAt&sortOrder=desc')])
-      .then(([a, l]) => { setAnalytics(a.data); setLeads(l.data) })
+      .then(([a, l]) => { setAnalytics(a.data); setLeads(l.data); setError('') })
       .catch((requestError) => setError(requestError.message))
   }, [])
   const retry = () => { setError(''); load() }
-  useEffect(() => { load() }, [load])
+  useEffect(() => { if (active) load() }, [load, active])
   if (error) return <PageError message={error} retry={retry} />
-  if (!analytics) return <div className="loading" role="status">Loading dashboard...</div>
+  if (!analytics) return <div className="page"><LoadingState label="Loading dashboard" /></div>
   const hot = analytics.byQualification?.find((item) => item._id === 'Hot')?.count || 0
   const lost = analytics.byStatus?.find((item) => item._id === 'Lost')?.count || 0
   return (
@@ -288,7 +292,7 @@ function IntelligenceResult({ intelligence }) {
   </div>
 }
 
-function LeadsPage({ notify }) {
+function LeadsPage({ notify, active }) {
   const [leads, setLeads] = useState([])
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
@@ -324,6 +328,7 @@ function LeadsPage({ notify }) {
     setter(event.target.value)
   }
   useEffect(() => {
+    if (!active) return undefined
     const controller = new AbortController()
     fetchLeads(controller.signal)
       .then((response) => {
@@ -342,7 +347,7 @@ function LeadsPage({ notify }) {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [fetchLeads, refreshKey])
+  }, [active, fetchLeads, refreshKey])
   const save = async (event) => {
     event.preventDefault(); setError(''); setSaving(true)
     try {
@@ -396,7 +401,7 @@ function LeadsPage({ notify }) {
         {loadError && <div className="inline-error" role="alert">{loadError}<button type="button" className="secondary-button" onClick={refreshLeads}>Retry</button></div>}
         {analyzingId && <div className="lead-analysis-loading" role="status">Analyzing with local AI. You can navigate away; results are saved when analysis completes.</div>}
         {loading
-          ? <div className="loading" role="status">Loading leads...</div>
+          ? <LoadingState label="Loading leads" />
           : !loadError && <LeadTable leads={leads} onEdit={edit} onAnalyze={analyzeLead} analyzingId={analyzingId} deletingId={deletingId} onDelete={remove} />}
       </article>
       {showForm && <Modal title={selected ? 'Edit lead' : 'Add lead'} onClose={() => setShowForm(false)}>
@@ -424,7 +429,7 @@ function Modal({ title, onClose, children }) {
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal"><div className="modal-header"><div><p className="eyebrow">CRM</p><h2>{title}</h2></div><button type="button" onClick={onClose}>×</button></div>{children}</section></div>
 }
 
-function CustomersPage({ notify }) {
+function CustomersPage({ notify, active }) {
   const [customers, setCustomers] = useState([])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
@@ -432,10 +437,19 @@ function CustomersPage({ notify }) {
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState({ name: '', phone: '' })
   const [error, setError] = useState('')
-  const load = useCallback(() => {
-    api(`/customers?limit=100${search ? `&search=${encodeURIComponent(search)}` : ''}`).then((response) => setCustomers(response.data)).catch((requestError) => setError(requestError.message)).finally(() => setLoading(false))
+  const load = useCallback((signal) => {
+    api(`/customers?limit=100${search ? `&search=${encodeURIComponent(search)}` : ''}`, { signal }).then((response) => { setCustomers(response.data); setError('') }).catch((requestError) => {
+      if (requestError.name !== 'AbortError') setError(requestError.message)
+    }).finally(() => {
+      if (!signal?.aborted) setLoading(false)
+    })
   }, [search])
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (!active) return undefined
+    const controller = new AbortController()
+    load(controller.signal)
+    return () => controller.abort()
+  }, [active, load])
   const save = async (event) => {
     event.preventDefault()
     try {
@@ -448,10 +462,10 @@ function CustomersPage({ notify }) {
     if (!window.confirm('Delete this customer?')) return
     try { await api(`/customers/${id}`, { method: 'DELETE' }); notify('Customer deleted'); load() } catch (requestError) { setError(requestError.message) }
   }
-  return <div className="page"><PageHeader eyebrow="CONTACTS" title="Customers" action="Add customer" onAction={() => { setEditing(null); setForm({ name: '', phone: '' }); setShowForm(true) }} /><article className="panel"><div className="lead-toolbar"><label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers..." /></label><span>{customers.length} customers</span></div>{error && <div className="inline-error">{error}</div>}{loading ? <div className="loading">Loading customers...</div> : <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Linked lead</th><th>Updated</th><th>Actions</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer._id}><td><div className="lead-name"><span className="mini-avatar">{customer.name?.charAt(0) || '?'}</span><div><strong>{customer.name || 'Unnamed customer'}</strong></div></div></td><td>{customer.phone}</td><td>{customer.lead?.name || '-'}</td><td>{new Date(customer.updatedAt).toLocaleDateString()}</td><td><div className="row-actions"><button onClick={() => { setEditing(customer); setForm({ name: customer.name || '', phone: customer.phone || '' }); setShowForm(true) }}>Edit</button><button className="danger" onClick={() => remove(customer._id)}>×</button></div></td></tr>)}</tbody></table>{customers.length === 0 && <div className="empty-state"><strong>No customers found</strong><p>Add a customer or try another search.</p></div>}</div>}</article>{showForm && <Modal title={editing ? 'Edit customer' : 'Add customer'} onClose={() => setShowForm(false)}><form onSubmit={save} className="form-grid"><label>Full name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Phone<input required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>{error && <div className="inline-error full-field">{error}</div>}<div className="modal-actions full-field"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" type="submit">Save customer</button></div></form></Modal>}</div>
+  return <div className="page"><PageHeader eyebrow="CONTACTS" title="Customers" action="Add customer" onAction={() => { setEditing(null); setForm({ name: '', phone: '' }); setShowForm(true) }} /><article className="panel"><div className="lead-toolbar"><label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers..." /></label><span>{customers.length} customers</span></div>{error && <div className="inline-error">{error}</div>}{loading && customers.length === 0 ? <LoadingState label="Loading customers" /> : <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Linked lead</th><th>Updated</th><th>Actions</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer._id}><td><div className="lead-name"><span className="mini-avatar">{customer.name?.charAt(0) || '?'}</span><div><strong>{customer.name || 'Unnamed customer'}</strong></div></div></td><td>{customer.phone}</td><td>{customer.lead?.name || '-'}</td><td>{new Date(customer.updatedAt).toLocaleDateString()}</td><td><div className="row-actions"><button onClick={() => { setEditing(customer); setForm({ name: customer.name || '', phone: customer.phone || '' }); setShowForm(true) }}>Edit</button><button className="danger" onClick={() => remove(customer._id)}>×</button></div></td></tr>)}</tbody></table>{customers.length === 0 && <div className="empty-state"><strong>No customers found</strong><p>Add a customer or try another search.</p></div>}</div>}</article>{showForm && <Modal title={editing ? 'Edit customer' : 'Add customer'} onClose={() => setShowForm(false)}><form onSubmit={save} className="form-grid"><label>Full name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Phone<input required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>{error && <div className="inline-error full-field">{error}</div>}<div className="modal-actions full-field"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" type="submit">Save customer</button></div></form></Modal>}</div>
 }
 
-function ConversationsPage({ notify }) {
+function ConversationsPage({ notify, active }) {
   const [conversations, setConversations] = useState([])
   const [customers, setCustomers] = useState([])
   const [leads, setLeads] = useState([])
@@ -468,25 +482,31 @@ function ConversationsPage({ notify }) {
   const [form, setForm] = useState({ customerId: '', leadId: '', subject: '', status: 'Open' })
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
-  const load = useCallback(async () => {
+  const fetchPageData = useCallback((signal) => {
     const params = new URLSearchParams({ limit: '100' })
     if (search.trim()) params.set('search', search.trim())
     if (statusFilter) params.set('status', statusFilter)
-    try {
-      const [conversationResponse, customerResponse, leadResponse] = await Promise.all([
-        api(`/whatsapp/conversations?${params}`),
-        api('/customers?limit=100'),
-        api('/leads?limit=100'),
-      ])
-      setConversations(conversationResponse.data)
-      setCustomers(customerResponse.data)
-      setLeads(leadResponse.data)
-    } catch (requestError) {
-      setError(requestError.message)
-    } finally {
-      setLoading(false)
-    }
+    return Promise.all([
+      api(`/whatsapp/conversations?${params}`, { signal }),
+      api('/customers?limit=100', { signal }),
+      api('/leads?limit=100', { signal }),
+    ])
   }, [search, statusFilter])
+  const updatePageData = useCallback(([conversationResponse, customerResponse, leadResponse]) => {
+    setConversations(conversationResponse.data)
+    setCustomers(customerResponse.data)
+    setLeads(leadResponse.data)
+  }, [])
+  const load = useCallback(async (signal) => {
+    try {
+      updatePageData(await fetchPageData(signal))
+      setError('')
+    } catch (requestError) {
+      if (requestError.name !== 'AbortError') setError(requestError.message)
+    } finally {
+      if (!signal?.aborted) setLoading(false)
+    }
+  }, [fetchPageData, updatePageData])
   useEffect(() => {
     let cancelled = false
     api('/whatsapp/status')
@@ -499,26 +519,23 @@ function ConversationsPage({ notify }) {
     return () => { cancelled = true }
   }, [])
   useEffect(() => {
-    let cancelled = false
-    const params = new URLSearchParams({ limit: '100' })
-    if (search.trim()) params.set('search', search.trim())
-    if (statusFilter) params.set('status', statusFilter)
-    Promise.all([
-      api(`/whatsapp/conversations?${params}`),
-      api('/customers?limit=100'),
-      api('/leads?limit=100'),
-    ]).then(([conversationResponse, customerResponse, leadResponse]) => {
-      if (cancelled) return
-      setConversations(conversationResponse.data)
-      setCustomers(customerResponse.data)
-      setLeads(leadResponse.data)
-    }).catch((requestError) => {
-      if (!cancelled) setError(requestError.message)
-    }).finally(() => {
-      if (!cancelled) setLoading(false)
-    })
-    return () => { cancelled = true }
-  }, [search, statusFilter])
+    if (!active) return undefined
+    const controller = new AbortController()
+    fetchPageData(controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) {
+          updatePageData(response)
+          setError('')
+        }
+      })
+      .catch((requestError) => {
+        if (!controller.signal.aborted && requestError.name !== 'AbortError') setError(requestError.message)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [active, fetchPageData, updatePageData])
   const selectConversation = async (conversation) => {
     setError('')
     try {
@@ -641,13 +658,13 @@ function ConversationsPage({ notify }) {
       {whatsappStatusError && <div className="inline-error" role="alert">Could not check WhatsApp configuration: {whatsappStatusError}</div>}
       {whatsappStatus && !whatsappStatus.outbound.configured && <div className="integration-notice" role="status">Twilio WhatsApp sending is not configured. Set {whatsappStatus.outbound.missing.join(', ')} in the backend environment. CRM notes can still be added without sending externally.</div>}
       <div className="conversation-toolbar panel">
-        <label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => { setLoading(true); setSearch(event.target.value) }} placeholder="Search customer, lead or message..." /></label>
-        <div className="filters"><select value={statusFilter} onChange={(event) => { setLoading(true); setStatusFilter(event.target.value) }}><option value="">All statuses</option><option>Open</option><option>Pending</option><option>Closed</option></select></div>
+        <label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customer, lead or message..." /></label>
+        <div className="filters"><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">All statuses</option><option>Open</option><option>Pending</option><option>Closed</option></select></div>
         <span>{conversations.length} conversations</span>
       </div>
       <div className="conversation-layout">
         <aside className="conversation-list panel">
-          {loading ? <div className="loading">Loading conversations...</div> : conversations.map((conversation) => {
+          {loading && conversations.length === 0 ? <LoadingState label="Loading conversations" /> : conversations.map((conversation) => {
             const last = conversation.messages?.at(-1)
             const status = displayStatus(conversation.status)
             return (
@@ -710,7 +727,7 @@ const createFollowUpForm = (leadId = '') => ({
   status: 'Pending',
 })
 
-function FollowUpsPage({ notify }) {
+function FollowUpsPage({ notify, active }) {
   const [leads, setLeads] = useState([])
   const [followUps, setFollowUps] = useState([])
   const [view, setView] = useState('upcoming')
@@ -725,6 +742,7 @@ function FollowUpsPage({ notify }) {
   const [deletingId, setDeletingId] = useState('')
 
   useEffect(() => {
+    if (!active) return undefined
     const controller = new AbortController()
     const params = new URLSearchParams({ view })
     Promise.all([
@@ -747,7 +765,7 @@ function FollowUpsPage({ notify }) {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [view, refreshKey])
+  }, [active, view, refreshKey])
 
   const refresh = () => {
     setError('')
@@ -853,7 +871,7 @@ function FollowUpsPage({ notify }) {
           ))}
         </div>
         {loading
-          ? <div className="loading" role="status">Loading follow-ups...</div>
+          ? <LoadingState label="Loading follow-ups" />
           : error
             ? <div className="empty-state"><strong>Follow-ups unavailable</strong><p>Retry to load your schedule.</p></div>
             : followUps.length === 0
@@ -923,7 +941,7 @@ function FollowUpsPage({ notify }) {
   )
 }
 
-function IntelligencePage({ notify }) {
+function IntelligencePage({ notify, active }) {
   const [leads, setLeads] = useState([])
   const [selectedId, setSelectedId] = useState('')
   const [intelligence, setIntelligence] = useState(null)
@@ -931,17 +949,20 @@ function IntelligencePage({ notify }) {
   const [leadsLoading, setLeadsLoading] = useState(true)
   const [error, setError] = useState('')
   useEffect(() => {
-    api('/leads?limit=100&sortBy=score&sortOrder=desc')
-      .then((response) => setLeads(response.data))
-      .catch((requestError) => setError(requestError.message))
-      .finally(() => setLeadsLoading(false))
-  }, [])
+    if (!active) return undefined
+    const controller = new AbortController()
+    api('/leads?limit=100&sortBy=score&sortOrder=desc', { signal: controller.signal })
+      .then((response) => { if (!controller.signal.aborted) setLeads(response.data) })
+      .catch((requestError) => { if (!controller.signal.aborted && requestError.name !== 'AbortError') setError(requestError.message) })
+      .finally(() => { if (!controller.signal.aborted) setLeadsLoading(false) })
+    return () => controller.abort()
+  }, [active])
   const analyze = async () => {
     if (!selectedId) return
     setLoading(true); setError(''); setIntelligence(null)
     try { const response = await api(`/leads/${selectedId}/intelligence`); setIntelligence(response.data); notify('Lead analysis complete') } catch (requestError) { setError(requestError.message) } finally { setLoading(false) }
   }
-  return <div className="page"><PageHeader eyebrow="LEAD INTELLIGENCE" title="Lead analysis" /><article className="panel intelligence-panel"><div className="intelligence-controls"><label>Select lead<select value={selectedId} disabled={leadsLoading} onChange={(event) => { setSelectedId(event.target.value); setIntelligence(null); setError('') }}><option value="">{leadsLoading ? 'Loading leads...' : 'Choose a lead'}</option>{leads.map((lead) => <option key={lead._id} value={lead._id}>{lead.name} — {lead.company || 'No company'}</option>)}</select></label><button type="button" className="primary-button" onClick={analyze} disabled={!selectedId || loading || leadsLoading}><Icon name="spark" />{loading ? 'Analyzing...' : 'Analyze lead'}</button></div>{error && <div className="inline-error" role="alert">{error}</div>}{loading ? <div className="loading" role="status">Analyzing with local AI. You can navigate away; results are saved when analysis completes.</div> : intelligence ? <IntelligenceResult intelligence={intelligence} /> : <div className="empty-state"><strong>{leadsLoading ? 'Loading leads' : leads.length ? 'Ready for analysis' : 'No leads available'}</strong><p>{leadsLoading ? 'Fetching your lead records...' : leads.length ? 'Select a lead to see its qualification, risks, and next-step recommendations.' : 'Create a lead first, then return to run its analysis.'}</p></div>}</article></div>
+  return <div className="page"><PageHeader eyebrow="LEAD INTELLIGENCE" title="Lead analysis" /><article className="panel intelligence-panel"><div className="intelligence-controls"><label>Select lead<select value={selectedId} disabled={leadsLoading} onChange={(event) => { setSelectedId(event.target.value); setIntelligence(null); setError('') }}><option value="">Choose a lead</option>{leads.map((lead) => <option key={lead._id} value={lead._id}>{lead.name} — {lead.company || 'No company'}</option>)}</select></label><button type="button" className="primary-button" onClick={analyze} disabled={!selectedId || loading || leadsLoading}><Icon name="spark" />{loading ? 'Analyzing...' : 'Analyze lead'}</button></div>{error && <div className="inline-error" role="alert">{error}</div>}{loading ? <div className="lead-analysis-loading" role="status">Analyzing with local AI. You can navigate away; results are saved when analysis completes.</div> : intelligence ? <IntelligenceResult intelligence={intelligence} /> : leadsLoading ? <LoadingState label="Loading leads" /> : <div className="empty-state"><strong>{leads.length ? 'Ready for analysis' : 'No leads available'}</strong><p>{leads.length ? 'Select a lead to see its qualification, risks, and next-step recommendations.' : 'Create a lead first, then return to run its analysis.'}</p></div>}</article></div>
 }
 
 const getDefaultAnalyticsRange = () => {
@@ -951,7 +972,7 @@ const getDefaultAnalyticsRange = () => {
   return { startDate: start.toISOString().slice(0, 10), endDate }
 }
 
-function AnalyticsPage() {
+function AnalyticsPage({ active }) {
   const [analytics, setAnalytics] = useState(null)
   const [dateInputs, setDateInputs] = useState(getDefaultAnalyticsRange)
   const [dateRange, setDateRange] = useState(getDefaultAnalyticsRange)
@@ -961,11 +982,12 @@ function AnalyticsPage() {
   const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
+    if (!active) return undefined
     const controller = new AbortController()
     const params = new URLSearchParams(dateRange)
     api(`/analytics/dashboard?${params}`, { signal: controller.signal })
       .then((response) => {
-        if (!controller.signal.aborted) setAnalytics(response.data)
+        if (!controller.signal.aborted) { setAnalytics(response.data); setError('') }
       })
       .catch((requestError) => {
         if (!controller.signal.aborted && requestError.name !== 'AbortError') {
@@ -976,7 +998,7 @@ function AnalyticsPage() {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [dateRange, refreshKey])
+  }, [active, dateRange, refreshKey])
 
   const applyRange = (event) => {
     event.preventDefault()
@@ -1028,7 +1050,7 @@ function AnalyticsPage() {
       </form>
       {rangeError && <div className="inline-error" role="alert">{rangeError}</div>}
       {loading
-        ? <div className="loading" role="status"></div>
+        ? <LoadingState label="Loading analytics" />
         : error
           ? <div className="empty-state error-state" role="alert"><strong>Unable to load analytics</strong><p>{error}</p><button className="secondary-button" type="button" onClick={retry}>Retry</button></div>
           : analytics && <>
@@ -1055,22 +1077,23 @@ function AnalyticsPage() {
   )
 }
 
-function SettingsPage({ user, notify }) {
+function SettingsPage({ user, notify, active }) {
   const [profile, setProfile] = useState({ name: user?.name || '' })
   const [error, setError] = useState('')
   const [whatsappStatus, setWhatsappStatus] = useState(null)
   const [whatsappStatusError, setWhatsappStatusError] = useState('')
   useEffect(() => {
+    if (!active) return undefined
     let cancelled = false
     api('/whatsapp/status')
       .then((response) => {
-        if (!cancelled) setWhatsappStatus(response.data)
+        if (!cancelled) { setWhatsappStatus(response.data); setWhatsappStatusError('') }
       })
       .catch((requestError) => {
         if (!cancelled) setWhatsappStatusError(requestError.message)
       })
     return () => { cancelled = true }
-  }, [])
+  }, [active])
   const submitProfile = async (event) => {
     event.preventDefault()
     try { const response = await api('/auth/me', { method: 'PUT', body: JSON.stringify(profile) }); const updated = { ...user, name: response.data.name }; saveAuthUser(updated); notify('Profile updated'); window.location.reload() } catch (requestError) { setError(requestError.message) }
@@ -1092,7 +1115,7 @@ function SettingsPage({ user, notify }) {
           {whatsappStatusError
             ? <div className="integration-status-error" role="alert">Could not check WhatsApp configuration: {whatsappStatusError}</div>
             : !whatsappStatus
-              ? <div className="integration-status">Checking backend configuration...</div>
+              ? <LoadingState label="Checking backend configuration" />
               : <>
                 <div className="integration-status">
                   <span className={`status-dot ${whatsappStatus.outbound.configured ? 'ready' : 'not-ready'}`} />
@@ -1116,8 +1139,8 @@ function SettingsPage({ user, notify }) {
   )
 }
 
-function ProfilePage({ user, notify }) {
-  return <SettingsPage user={user} notify={notify} />
+function ProfilePage({ user, notify, active }) {
+  return <SettingsPage user={user} notify={notify} active={active} />
 }
 
 export default function App() {
@@ -1127,6 +1150,7 @@ export default function App() {
   const [user, setUser] = useState(storedUser)
   const [tokenState, setTokenState] = useState(getAuthToken())
   const [active, setActive] = useState('dashboard')
+  const [visitedPages, setVisitedPages] = useState(() => new Set(['dashboard']))
   const [toast, setToast] = useState('')
   const [sessionMessage, setSessionMessage] = useState('')
   useEffect(() => {
@@ -1140,17 +1164,22 @@ export default function App() {
     return () => window.removeEventListener('dealpulse:session-expired', handleSessionExpired)
   }, [])
   const notify = (message) => setToast(message)
-  const navigate = (page) => { setActive(page); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+  const navigate = (page) => {
+    setVisitedPages((visited) => visited.has(page) ? visited : new Set([...visited, page]))
+    setActive(page)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
   const logout = () => { clearAuthStorage(); setUser(null); setTokenState(null); setActive('dashboard'); setSessionMessage('') }
   if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(getAuthToken()); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
-  let page
-  if (active === 'leads') page = <LeadsPage notify={notify} />
-  else if (active === 'customers') page = <CustomersPage notify={notify} />
-  else if (active === 'conversations') page = <ConversationsPage notify={notify} />
-  else if (active === 'intelligence') page = <IntelligencePage notify={notify} />
-  else if (active === 'analytics') page = <AnalyticsPage />
-  else if (active === 'follow-ups') page = <FollowUpsPage notify={notify} />
-  else if (active === 'settings' || active === 'profile') page = <ProfilePage user={user} notify={notify} />
-  else page = <Dashboard onNavigate={navigate} />
-  return <div className="app-shell"><Sidebar active={active} onChange={navigate} user={user} onLogout={logout} /><main className="main-content">{page}</main><Toast message={toast} onClose={() => setToast('')} /></div>
+  const pages = [
+    ['dashboard', <Dashboard key="dashboard" onNavigate={navigate} active={active === 'dashboard'} />],
+    ['leads', <LeadsPage key="leads" notify={notify} active={active === 'leads'} />],
+    ['customers', <CustomersPage key="customers" notify={notify} active={active === 'customers'} />],
+    ['conversations', <ConversationsPage key="conversations" notify={notify} active={active === 'conversations'} />],
+    ['intelligence', <IntelligencePage key="intelligence" notify={notify} active={active === 'intelligence'} />],
+    ['analytics', <AnalyticsPage key="analytics" active={active === 'analytics'} />],
+    ['follow-ups', <FollowUpsPage key="follow-ups" notify={notify} active={active === 'follow-ups'} />],
+    ['profile', <ProfilePage key="profile" user={user} notify={notify} active={active === 'profile'} />],
+  ]
+  return <div className="app-shell"><Sidebar active={active} onChange={navigate} user={user} onLogout={logout} /><main className="main-content">{pages.map(([id, page]) => visitedPages.has(id) && <div className="cached-page" key={id} hidden={active !== id}>{page}</div>)}</main><Toast message={toast} onClose={() => setToast('')} /></div>
 }
