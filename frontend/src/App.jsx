@@ -1028,7 +1028,7 @@ function AnalyticsPage() {
       </form>
       {rangeError && <div className="inline-error" role="alert">{rangeError}</div>}
       {loading
-        ? <div className="loading" role="status">Loading analytics...</div>
+        ? <div className="loading" role="status"></div>
         : error
           ? <div className="empty-state error-state" role="alert"><strong>Unable to load analytics</strong><p>{error}</p><button className="secondary-button" type="button" onClick={retry}>Retry</button></div>
           : analytics && <>
