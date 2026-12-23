@@ -20,6 +20,28 @@ let nextId = 1;
 let server;
 let baseUrl;
 
+test("normalizes Indian numbers and preserves international E.164 without guessing country codes", () => {
+  assert.equal(
+    whatsappService.normalizeWhatsAppNumber("09155961586"),
+    "+919155961586"
+  );
+  assert.equal(
+    whatsappService.normalizeWhatsAppNumber("9155961586"),
+    "+919155961586"
+  );
+  assert.equal(
+    whatsappService.normalizeWhatsAppNumber("whatsapp:+919155961586"),
+    "+919155961586"
+  );
+  assert.equal(whatsappService.normalizeWhatsAppNumber("+14155552671"), "+14155552671");
+  assert.equal(whatsappService.normalizeWhatsAppNumber("+44 20 7946 0958"), "+442079460958");
+  assert.equal(whatsappService.normalizeWhatsAppNumber("911234567890"), "911234567890");
+  assert.equal(whatsappService.normalizeWhatsAppNumber("0123456789"), "0123456789");
+  assert.equal(whatsappService.isValidWhatsAppNumber("+919155961586"), true);
+  assert.equal(whatsappService.isValidWhatsAppNumber("911234567890"), false);
+  assert.equal(whatsappService.isValidWhatsAppNumber("0123456789"), false);
+});
+
 const originalCustomerFindById = Customer.findById;
 const originalCustomerFind = Customer.find;
 const originalCustomerFindOneAndUpdate = Customer.findOneAndUpdate;
@@ -198,8 +220,10 @@ test("Twilio send validates requests, stores accepted messages, and maps provide
   process.env.WHATSAPP_TIMEOUT_MS = "4321";
 
   let sendCalls = 0;
+  let lastSentRecipient;
   whatsappService.sendWhatsAppMessage = async ({ to, text }) => {
     sendCalls += 1;
+    lastSentRecipient = to;
     return { data: { sid: "SM-test-message", id: "SM-test-message", status: "queued", to, body: text } };
   };
 
@@ -294,6 +318,18 @@ test("Twilio send validates requests, stores accepted messages, and maps provide
     });
     assert.equal(invalidRecipient.status, 400);
     assert.equal(invalidRecipient.body.code, "VALIDATION_ERROR");
+    assert.match(invalidRecipient.body.message, /10-digit Indian mobile number/);
+    assert.equal(sendCalls, 0);
+
+    const ambiguousRecipient = await request("/api/whatsapp/send", {
+      method: "POST",
+      body: JSON.stringify({
+        to: "911234567890",
+        text: "Ambiguous number must not be sent",
+        customerId,
+      }),
+    });
+    assert.equal(ambiguousRecipient.status, 400);
     assert.equal(sendCalls, 0);
 
     const missingConversation = await request("/api/whatsapp/send", {
@@ -332,6 +368,26 @@ test("Twilio send validates requests, stores accepted messages, and maps provide
     assert.equal(sendCalls, 1);
     records.get(conversationId).customer = customerId;
 
+    Customer.findById = async (id) => id === customerId
+      ? { _id: customerId, name: "CRM Customer", phone: "09155961586", lead: leadId }
+      : null;
+    const locallyFormatted = await request("/api/whatsapp/send", {
+      method: "POST",
+      body: JSON.stringify({
+        to: "09155961586",
+        text: "Normalized before sending",
+        customerId,
+        conversationId,
+      }),
+    });
+    assert.equal(locallyFormatted.status, 200);
+    assert.equal(lastSentRecipient, "+919155961586");
+    assert.equal(sendCalls, 2);
+    Customer.findById = async (id) => id === customerId
+      ? { _id: customerId, name: "CRM Customer", phone: "+15550000021", lead: leadId }
+      : null;
+    records.get(conversationId).customer = customerId;
+
     whatsappService.sendWhatsAppMessage = async () => {
       throw new AppError(
         "WhatsApp provider could not accept the message",
@@ -352,7 +408,7 @@ test("Twilio send validates requests, stores accepted messages, and maps provide
     assert.equal(failed.status, 502);
     assert.equal(failed.body.code, "WHATSAPP_PROVIDER_ERROR");
     assert.equal(failed.body.details.providerCode, 63016);
-    assert.equal(records.get(conversationId).messages.length, 1);
+    assert.equal(records.get(conversationId).messages.length, 2);
   } finally {
     whatsappService.sendWhatsAppMessage = originalSendWhatsAppMessage;
     for (const [key, value] of Object.entries(previous)) {

@@ -123,10 +123,10 @@ router.post("/send", apiAuth, async (req, res) => {
       "VALIDATION_ERROR"
     );
   }
-  const recipientPhone = to.trim().replace(/^whatsapp:/i, "");
+  const recipientPhone = whatsappService.normalizeWhatsAppNumber(to);
   if (!whatsappService.isValidWhatsAppNumber(recipientPhone)) {
     throw new AppError(
-      "Recipient must be a valid E.164 phone number",
+      "Recipient must be a valid phone number. Use a valid 10-digit Indian mobile number (optionally with a leading 0) or an international E.164 number such as +14155552671.",
       400,
       "VALIDATION_ERROR"
     );
@@ -144,7 +144,11 @@ router.post("/send", apiAuth, async (req, res) => {
     ? await Customer.findById(customerId)
     : conversation
       ? await Customer.findById(conversation.customer)
-    : await Customer.findOne({ phone: recipientPhone });
+    : await Customer.findOne({
+        phone: {
+          $in: [recipientPhone, to.trim().replace(/^whatsapp:/i, "").trim()],
+        },
+      });
   if (customerId && !customer) {
     throw new AppError("Customer not found", 404, "CUSTOMER_NOT_FOUND");
   }
@@ -161,7 +165,10 @@ router.post("/send", apiAuth, async (req, res) => {
       "VALIDATION_ERROR"
     );
   }
-  if (customer && String(customer.phone) !== recipientPhone) {
+  if (
+    customer &&
+    whatsappService.normalizeWhatsAppNumber(customer.phone) !== recipientPhone
+  ) {
     throw new AppError(
       "Recipient phone does not match the selected customer",
       400,

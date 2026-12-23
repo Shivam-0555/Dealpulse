@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { clearAuthStorage, getAuthToken, getAuthUser, saveAuthSession, saveAuthUser } from './authStorage.js'
+import { isValidWhatsAppNumber, normalizeWhatsAppNumber } from './phoneNumber.js'
 import './App.css'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
@@ -546,13 +547,18 @@ function ConversationsPage({ notify }) {
       setError('This customer does not have a phone number for WhatsApp.')
       return
     }
+    const recipientPhone = normalizeWhatsAppNumber(selected.customer.phone)
+    if (!isValidWhatsAppNumber(recipientPhone)) {
+      setError('Recipient must be a valid phone number. Use a valid 10-digit Indian mobile number (optionally with a leading 0) or an international E.164 number such as +14155552671.')
+      return
+    }
     setSending(true)
     setError('')
     try {
       const response = await api('/whatsapp/send', {
         method: 'POST',
         body: JSON.stringify({
-          to: selected.customer.phone,
+          to: recipientPhone,
           text: text.trim(),
           customerId: selected.customer._id,
           conversationId: selected._id,
