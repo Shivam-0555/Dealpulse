@@ -46,7 +46,7 @@ const sendInvitationEmail = async (invitation, companyName) => {
 router.get("/", requireAuth, requireRole("company_admin"), async (req, res) => {
   const [members, invitations] = await Promise.all([
     User.find({ companyId: req.user.companyId })
-      .select("_id name email role active createdAt")
+      .select("_id name email role active managerId createdAt")
       .sort({ createdAt: -1 }),
     Invitation.find({
       companyId: req.user.companyId,
@@ -89,6 +89,17 @@ router.post("/invitations", requireAuth, requireRole("company_admin"), async (re
   if (!validEmail(email)) throw new AppError("A valid email is required", 400, "VALIDATION_ERROR");
   if (!validRole(requestedRole)) throw new AppError("Role is invalid", 400, "VALIDATION_ERROR");
   if (!req.user.companyId) throw new AppError("Company workspace is required", 403, "FORBIDDEN");
+  let managerId = null;
+  if (req.body.managerId) {
+    const manager = await User.findOne({
+      _id: req.body.managerId,
+      companyId: req.user.companyId,
+      role: { $in: ["manager", "sales_manager"] },
+      active: { $ne: false },
+    }).select("_id");
+    if (!manager) throw new AppError("Manager must be an active manager in this company", 400, "VALIDATION_ERROR");
+    managerId = manager._id;
+  }
 
   const existing = await User.findOne({ email });
   if (existing && String(existing.companyId) === req.user.companyId) {
@@ -107,6 +118,7 @@ router.post("/invitations", requireAuth, requireRole("company_admin"), async (re
     role: roleAliases[requestedRole],
     tokenHash: hashToken(token),
     invitedBy: req.user.id,
+    managerId,
     expiresAt: new Date(Date.now() + ttl * 60 * 1000),
   });
   invitation.plainToken = token;
@@ -191,6 +203,7 @@ router.post("/invitations/accept", async (req, res) => {
     passwordHash: await bcrypt.hash(password, 12),
     role: invitation.role,
     companyId: invitation.companyId,
+    managerId: invitation.managerId,
     active: true,
   });
   invitation.status = "accepted";
@@ -214,7 +227,7 @@ router.put("/members/:id", requireAuth, requireRole("company_admin"), async (req
   if (req.params.id === req.user.id) {
     throw new AppError("You cannot change your own role or activation status", 400, "VALIDATION_ERROR");
   }
-  const allowed = ["role", "active"];
+  const allowed = ["role", "active", "managerId"];
   const unexpected = Object.keys(req.body || {}).filter((key) => !allowed.includes(key));
   if (unexpected.length) throw new AppError(`Unexpected fields: ${unexpected.join(", ")}`, 400, "VALIDATION_ERROR");
   if (req.body.role !== undefined && !validRole(req.body.role)) {
@@ -223,6 +236,15 @@ router.put("/members/:id", requireAuth, requireRole("company_admin"), async (req
   if (req.body.active !== undefined && typeof req.body.active !== "boolean") {
     throw new AppError("Active must be true or false", 400, "VALIDATION_ERROR");
   }
+  if (req.body.managerId !== undefined && req.body.managerId !== null) {
+    const manager = await User.findOne({
+      _id: req.body.managerId,
+      companyId: req.user.companyId,
+      role: { $in: ["manager", "sales_manager"] },
+      active: { $ne: false },
+    }).select("_id");
+    if (!manager) throw new AppError("Manager must be an active manager in this company", 400, "VALIDATION_ERROR");
+  }
   if (Object.keys(req.body || {}).length === 0) {
     throw new AppError("At least one field is required", 400, "VALIDATION_ERROR");
   }
@@ -230,6 +252,10 @@ router.put("/members/:id", requireAuth, requireRole("company_admin"), async (req
   const updates = {};
   if (req.body.role !== undefined) updates.role = roleAliases[req.body.role];
   if (req.body.active !== undefined) updates.active = req.body.active;
+  if (req.body.managerId !== undefined) updates.managerId = req.body.managerId;
+  if (req.body.role && roleAliases[req.body.role] === "manager") {
+    updates.managerId = null;
+  }
 
   const member = await User.findOneAndUpdate(
     { _id: req.params.id, companyId: req.user.companyId },
@@ -237,7 +263,7 @@ router.put("/members/:id", requireAuth, requireRole("company_admin"), async (req
       ? { $set: updates, $inc: { sessionVersion: 1 } }
       : { $set: updates },
     { returnDocument: "after", runValidators: true }
-  ).select("_id name email role active createdAt");
+  ).select("_id name email role active managerId createdAt");
   if (!member) throw new AppError("Team member not found", 404, "MEMBER_NOT_FOUND");
   res.status(200).json({ success: true, data: member });
 });

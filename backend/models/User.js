@@ -15,7 +15,7 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true, select: false },
     role: {
       type: String,
-      enum: ["admin", "manager", "agent", "company_admin", "sales_manager", "sales_executive"],
+      enum: ["super_admin", "admin", "manager", "agent", "company_admin", "sales_manager", "sales_executive"],
       default: "agent",
     },
     active: { type: Boolean, default: true, index: true },
@@ -25,6 +25,12 @@ const userSchema = new mongoose.Schema(
     companyId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Company",
+      default: null,
+      index: true,
+    },
+    managerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
       default: null,
       index: true,
     },

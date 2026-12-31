@@ -75,7 +75,13 @@ test("requireAuth verifies login-style tokens with JWT_SECRET and loads the matc
   let queriedUserId;
   User.findById = async (id) => {
     queriedUserId = id;
-    return { _id: userId, name: "Test User", email: "test@example.invalid", role: "agent" };
+    return {
+      _id: userId,
+      name: "Test User",
+      email: "test@example.invalid",
+      role: "company_admin",
+      companyId: "000000000000000000000101",
+    };
   };
 
   try {
@@ -116,7 +122,8 @@ test("dashboard API accepts valid Bearer JWTs and rejects expired JWTs without a
     _id: userId,
     name: "Test User",
     email: "test@example.invalid",
-    role: "agent",
+    role: "company_admin",
+    companyId: "000000000000000000000101",
   });
   Lead.countDocuments = async () => 0;
   Lead.aggregate = async () => [];

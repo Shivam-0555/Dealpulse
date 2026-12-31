@@ -9,12 +9,16 @@ process.env.API_KEY = "conversation-unit-test-api-key";
 const Customer = require("../models/Customer");
 const Lead = require("../models/Lead");
 const Conversation = require("../models/Conversation");
+const Company = require("../models/Company");
 const whatsappService = require("../services/whatsappService");
 const { AppError } = require("../middleware/errorHandler");
 const app = require("../app");
 
 const customerId = "0000000000000000000000b1";
 const leadId = "0000000000000000000000c1";
+const testCompanyId = "0000000000000000000000e1";
+const previousWebhookCompanyId = process.env.WHATSAPP_COMPANY_ID;
+process.env.WHATSAPP_COMPANY_ID = testCompanyId;
 const records = new Map();
 let nextId = 1;
 let server;
@@ -55,8 +59,12 @@ const originalConversationFindByIdAndUpdate = Conversation.findByIdAndUpdate;
 const originalConversationFindByIdAndDelete = Conversation.findByIdAndDelete;
 const originalConversationCountDocuments = Conversation.countDocuments;
 const originalSendWhatsAppMessage = whatsappService.sendWhatsAppMessage;
+const originalCompanyFindById = Company.findById;
 
 test.before(async () => {
+  Company.findById = (id) => ({
+    select: async () => ({ _id: id }),
+  });
   Customer.findById = async (id) => id === customerId
     ? { _id: customerId, name: "CRM Customer", phone: "+15550000021", lead: leadId }
     : null;
@@ -93,8 +101,9 @@ test.before(async () => {
       createdAt: new Date(),
       async save() { records.set(this._id, this); return this; },
       async populate(field) {
-        if (field === "customer") this.customer = { _id: customerId, name: "CRM Customer", phone: "+15550000021", lead: leadId };
-        if (field === "lead") this.lead = { _id: leadId, name: "Linked Lead", company: "CRM Company" };
+        const path = typeof field === "string" ? field : field?.path;
+        if (path === "customer") this.customer = { _id: customerId, name: "CRM Customer", phone: "+15550000021", lead: leadId };
+        if (path === "lead") this.lead = { _id: leadId, name: "Linked Lead", company: "CRM Company" };
         return this;
       },
     };
@@ -189,6 +198,9 @@ test.after(async () => {
   whatsappService.sendWhatsAppMessage = originalSendWhatsAppMessage;
   if (previousApiKey === undefined) delete process.env.API_KEY;
   else process.env.API_KEY = previousApiKey;
+  Company.findById = originalCompanyFindById;
+  if (previousWebhookCompanyId === undefined) delete process.env.WHATSAPP_COMPANY_ID;
+  else process.env.WHATSAPP_COMPANY_ID = previousWebhookCompanyId;
 });
 
 const request = async (path, options = {}) => {

@@ -17,6 +17,7 @@ const FollowUp = require("../models/FollowUp");
 const Customer = require("../models/Customer");
 const Conversation = require("../models/Conversation");
 const User = require("../models/User");
+const Company = require("../models/Company");
 
 let server;
 let baseUrl;
@@ -377,6 +378,7 @@ test("Twilio webhook stores customer messages, handles duplicates and updates de
     token: process.env.TWILIO_AUTH_TOKEN,
     number: process.env.TWILIO_WHATSAPP_NUMBER,
     webhookUrl: process.env.TWILIO_WEBHOOK_URL,
+    companyId: process.env.WHATSAPP_COMPANY_ID,
   };
   const authToken = "twilio-integration-test-token";
   const webhookUrl = "https://public.example.test/api/whatsapp/webhook";
@@ -385,6 +387,11 @@ test("Twilio webhook stores customer messages, handles duplicates and updates de
   process.env.TWILIO_AUTH_TOKEN = authToken;
   process.env.TWILIO_WHATSAPP_NUMBER = "whatsapp:+14155238886";
   process.env.TWILIO_WEBHOOK_URL = webhookUrl;
+  const webhookCompany = await Company.create({
+    name: "Webhook Integration",
+    slug: `webhook-integration-${Date.now()}`,
+  });
+  process.env.WHATSAPP_COMPANY_ID = String(webhookCompany._id);
 
   const postWebhook = (fields, signature) =>
     http("/api/whatsapp/webhook", {
@@ -418,6 +425,8 @@ test("Twilio webhook stores customer messages, handles duplicates and updates de
     assert.equal(conversations.body.data.length >= 1, true);
 
     const conversationId = webhook.body.data.conversationId;
+    const storedConversation = await Conversation.findById(conversationId).select("companyId");
+    assert.equal(String(storedConversation.companyId), String(webhookCompany._id));
     const conversation = await http(`/api/whatsapp/conversations/${conversationId}`);
     assert.equal(conversation.status, 200);
     assert.equal(conversation.body.data.messages[0].text, "I want a demo");
@@ -482,12 +491,18 @@ test("Twilio webhook stores customer messages, handles duplicates and updates de
       process.env.TWILIO_WHATSAPP_NUMBER = savedNumber;
     }
   } finally {
+    await Promise.all([
+      Conversation.deleteMany({ companyId: webhookCompany._id }),
+      Customer.deleteMany({ companyId: webhookCompany._id }),
+      Company.deleteOne({ _id: webhookCompany._id }),
+    ]);
     for (const [key, envName] of Object.entries({
       provider: "WHATSAPP_PROVIDER",
       sid: "TWILIO_ACCOUNT_SID",
       token: "TWILIO_AUTH_TOKEN",
       number: "TWILIO_WHATSAPP_NUMBER",
       webhookUrl: "TWILIO_WEBHOOK_URL",
+      companyId: "WHATSAPP_COMPANY_ID",
     })) {
       if (previous[key] === undefined) delete process.env[envName];
       else process.env[envName] = previous[key];

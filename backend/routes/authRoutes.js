@@ -79,7 +79,7 @@ router.post("/register", async (req, res) => {
     email: normalizedEmail,
     passwordHash: await bcrypt.hash(password, 12),
     companyId: company._id,
-    role: "admin",
+    role: "company_admin",
   });
 
   const token = signToken(user);

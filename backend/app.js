@@ -85,8 +85,10 @@ const whatsappRoutes = require("./routes/whatsappRoutes");
 const authRoutes = require("./routes/authRoutes");
 const customerRoutes = require("./routes/customerRoutes");
 const teamRoutes = require("./routes/teamRoutes");
+const platformRoutes = require("./routes/platformRoutes");
 const apiAuth = require("./middleware/auth");
 const { requireAuth } = require("./middleware/auth");
+const { requireCompanyMembership } = require("./middleware/tenantAccess");
 const { notFoundHandler, errorHandler } = require("./middleware/errorHandler");
 
 app.get("/", (req, res) => {
@@ -105,14 +107,15 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-app.use("/api/leads", apiAuth, leadRoutes);
-app.use("/api/follow-ups", apiAuth, followUpRoutes);
-app.use("/api/analytics", apiAuth, analyticsRoutes);
-app.use("/api/kipps", apiAuth, kippsRoutes);
+app.use("/api/leads", apiAuth, requireCompanyMembership, leadRoutes);
+app.use("/api/follow-ups", apiAuth, requireCompanyMembership, followUpRoutes);
+app.use("/api/analytics", apiAuth, requireCompanyMembership, analyticsRoutes);
+app.use("/api/kipps", apiAuth, requireCompanyMembership, kippsRoutes);
 app.use("/api/whatsapp", whatsappRoutes);
 app.use("/api/auth", authRoutes);
-app.use("/api/customers", requireAuth, customerRoutes);
+app.use("/api/customers", requireAuth, requireCompanyMembership, customerRoutes);
 app.use("/api/team", teamRoutes);
+app.use("/api/platform", requireAuth, platformRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

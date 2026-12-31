@@ -2,6 +2,12 @@
 const Lead = require("../models/Lead");
 const { scoreLead } = require("../services/aiService");
 const { AppError } = require("../middleware/errorHandler");
+const {
+  requireVisibleLead,
+  validateAssignee,
+  visibleLeadFilter,
+} = require("../middleware/tenantAccess");
+const { normalizeRole } = require("../middleware/rbac");
 
 const escapeRegex = (value) =>
   String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -30,18 +36,7 @@ const validateLeadInput = (body, partial = false) => {
   }
 };
 
-const tenantFilter = (req, filter = {}) =>
-  req.user?.companyId ? { ...filter, companyId: req.user.companyId } : filter;
-
-const requireLead = async (req, id) => {
-  const lead = req.user?.companyId
-    ? await Lead.findOne(tenantFilter(req, { _id: id }))
-    : await Lead.findById(id);
-  if (!lead) {
-    throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
-  }
-  return lead;
-};
+const requireLead = requireVisibleLead;
 
 const persistLeadAnalysis = (lead, result) => {
   lead.score = result.score;
@@ -70,9 +65,16 @@ const persistLeadAnalysis = (lead, result) => {
 // 1. CREATE LEAD
 exports.createLead = async (req, res) => {
   validateLeadInput(req.body);
+  const role = normalizeRole(req.user?.role);
+  const assignedTo = role === "sales_executive"
+    ? req.user.id
+    : req.body.assignedTo === undefined
+      ? role === "sales_manager" ? req.user.id : null
+      : await validateAssignee(req, req.body.assignedTo);
   const lead = await Lead.create({
     ...req.body,
     companyId: req.user?.companyId || undefined,
+    assignedTo,
   });
 
   res.status(201).json({
@@ -87,7 +89,7 @@ exports.getAllLeads = async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
-  const filter = tenantFilter(req);
+  const filter = await visibleLeadFilter(req);
 
   if (req.query.status) {
     filter.status = req.query.status;
@@ -156,15 +158,23 @@ exports.getLeadById = async (req, res) => {
 // 4. UPDATE LEAD
 exports.updateLead = async (req, res) => {
   validateLeadInput(req.body, true);
+  const currentLead = await requireLead(req, req.params.id);
+  const role = normalizeRole(req.user?.role);
+  if (req.body.assignedTo !== undefined && role === "sales_executive") {
+    throw new AppError("Employees cannot reassign leads", 403, "FORBIDDEN");
+  }
+  const updates = { ...req.body };
+  if (req.body.assignedTo !== undefined) {
+    updates.assignedTo = await validateAssignee(req, req.body.assignedTo);
+  }
   const lead = req.user?.companyId
     ? await Lead.findOneAndUpdate(
-        tenantFilter(req, { _id: req.params.id }),
-        { ...req.body, companyId: req.user.companyId },
+        { ...(await visibleLeadFilter(req)), _id: currentLead._id },
+        updates,
         { returnDocument: "after", runValidators: true }
       )
-    : await Lead.findByIdAndUpdate(req.params.id, req.body, {
-        returnDocument: "after",
-        runValidators: true,
+    : await Lead.findByIdAndUpdate(req.params.id, updates, {
+        returnDocument: "after", runValidators: true,
       });
 
   if (!lead) {
@@ -180,8 +190,12 @@ exports.updateLead = async (req, res) => {
 
 // 5. DELETE LEAD
 exports.deleteLead = async (req, res) => {
+  const currentLead = await requireLead(req, req.params.id);
   const lead = req.user?.companyId
-    ? await Lead.findOneAndDelete(tenantFilter(req, { _id: req.params.id }))
+    ? await Lead.findOneAndDelete({
+        ...(await visibleLeadFilter(req)),
+        _id: currentLead._id,
+      })
     : await Lead.findByIdAndDelete(req.params.id);
   if (!lead) {
     throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");

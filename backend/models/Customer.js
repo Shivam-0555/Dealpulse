@@ -11,6 +11,7 @@ const customerSchema = new mongoose.Schema(
     name: { type: String, trim: true, default: "" },
     phone: { type: String, required: true, trim: true },
     lead: { type: mongoose.Schema.Types.ObjectId, ref: "Lead" },
+    assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
     providerCustomerId: { type: String, trim: true, default: "" },
   },
   { timestamps: true }

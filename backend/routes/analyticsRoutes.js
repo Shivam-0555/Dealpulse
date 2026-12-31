@@ -3,6 +3,8 @@ const router = express.Router();
 const Lead = require("../models/Lead");
 const FollowUp = require("../models/FollowUp");
 const { AppError } = require("../middleware/errorHandler");
+const { getVisibleLeadIds, visibleLeadFilter } = require("../middleware/tenantAccess");
+const { normalizeRole } = require("../middleware/rbac");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ANALYTICS_RANGE_DAYS = 3660;
@@ -57,9 +59,14 @@ const parseDateRange = (query) => {
 
 router.get("/dashboard", async (req, res) => {
   const now = new Date();
-  const tenantMatch = req.user?.companyId
-    ? { companyId: req.user.companyId }
-    : {};
+  const tenantMatch = await visibleLeadFilter(req);
+  const visibleLeadIds = await getVisibleLeadIds(req);
+  const followUpScope = {
+    ...(req.user?.companyId ? { companyId: req.user.companyId } : {}),
+    ...(req.user?.companyId && normalizeRole(req.user.role) !== "company_admin"
+      ? { lead: { $in: visibleLeadIds || [] } }
+      : {}),
+  };
   const todayStart = new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
   );
@@ -101,8 +108,8 @@ router.get("/dashboard", async (req, res) => {
     Lead.countDocuments({ ...tenantMatch, createdAt: { $gte: thirtyDaysAgo, $lt: tomorrow } }),
     Lead.countDocuments(scopedFilter({ status: "Converted" })),
     Lead.countDocuments(scopedFilter({ status: "Qualified" })),
-    FollowUp.countDocuments({ ...tenantMatch, status: "Pending", dueAt: { $gte: now } }),
-    FollowUp.countDocuments({ ...tenantMatch, status: "Pending", dueAt: { $lt: now } }),
+    FollowUp.countDocuments({ ...followUpScope, status: "Pending", dueAt: { $gte: now } }),
+    FollowUp.countDocuments({ ...followUpScope, status: "Pending", dueAt: { $lt: now } }),
     scopedAggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
     scopedAggregate([{ $group: { _id: "$source", count: { $sum: 1 } } }]),
     scopedAggregate([

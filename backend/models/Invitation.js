@@ -29,6 +29,7 @@ const invitationSchema = new mongoose.Schema(
       index: true,
     },
     invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    managerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     expiresAt: { type: Date, required: true, index: true },
     acceptedAt: { type: Date, default: null },
   },
