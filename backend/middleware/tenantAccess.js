@@ -1,7 +1,31 @@
+const mongoose = require("mongoose");
 const User = require("../models/User");
 const Lead = require("../models/Lead");
 const { AppError } = require("./errorHandler");
 const { normalizeRole } = require("./rbac");
+
+const getDescendantUserIds = async (companyId, rootUserId) => {
+  const tenantId = new mongoose.Types.ObjectId(String(companyId));
+  const rootId = new mongoose.Types.ObjectId(String(rootUserId));
+  const [hierarchy] = await User.aggregate([
+    { $match: { _id: rootId, companyId: tenantId } },
+    {
+      $graphLookup: {
+        from: User.collection.name,
+        startWith: "$_id",
+        connectFromField: "_id",
+        connectToField: "managerId",
+        as: "descendants",
+        restrictSearchWithMatch: {
+          companyId: tenantId,
+          active: { $ne: false },
+        },
+      },
+    },
+    { $project: { _id: 0, descendantIds: "$descendants._id" } },
+  ]);
+  return (hierarchy?.descendantIds || []).map((userId) => String(userId));
+};
 
 const requireCompanyMembership = (req, res, next) => {
   if (process.env.NODE_ENV === "test" && !req.user) return next();
@@ -24,11 +48,7 @@ const getManagedUserIds = async (req) => {
     return companyUsers.map((user) => String(user._id));
   }
   if (role === "sales_manager") {
-    const users = await User.find({
-      companyId: req.user.companyId,
-      managerId: req.user.id,
-    }).select("_id");
-    return [req.user.id, ...users.map((user) => String(user._id))];
+    return [req.user.id, ...(await getDescendantUserIds(req.user.companyId, req.user.id))];
   }
   return [req.user.id];
 };
@@ -53,7 +73,7 @@ const scopedLeadFilter = (req, filter = {}) => {
     if (process.env.NODE_ENV === "test" && !req.user) return filter;
     throw new AppError("An active company workspace is required", 403, "WORKSPACE_REQUIRED");
   }
-  const scope = { companyId: req.user.companyId, ...filter };
+  const scope = { ...filter, companyId: req.user.companyId };
   if (normalizeRole(req.user.role) === "sales_executive") {
     scope.assignedTo = req.user.id;
   }
@@ -133,7 +153,7 @@ const validateAssignee = async (req, assignedTo) => {
     active: { $ne: false },
   };
   if (role === "sales_manager") {
-    filter.$or = [{ _id: req.user.id }, { managerId: req.user.id }];
+    filter._id = { $in: await getManagedUserIds(req) };
   }
   const assignee = await User.findOne(filter).select("_id");
   if (!assignee) {
@@ -144,6 +164,7 @@ const validateAssignee = async (req, assignedTo) => {
 
 module.exports = {
   getManagedUserIds,
+  getDescendantUserIds,
   getVisibleLeadIds,
   requireCompanyMembership,
   requireVisibleLead,

@@ -27,7 +27,7 @@ test('legacy sessions remain readable until migrated', () => {
   assert.deepEqual(getAuthUser(storage), { id: 'legacy-user' })
 })
 
-test('saving a login migrates auth keys and preserves unrelated storage', () => {
+test('saving a login keeps the access token out of browser storage', () => {
   const storage = createStorage({
     salespilot_token: 'expired-token',
     salespilot_user: JSON.stringify({ id: 'old-user' }),
@@ -37,7 +37,7 @@ test('saving a login migrates auth keys and preserves unrelated storage', () => 
 
   saveAuthSession('current-token', user, storage)
 
-  assert.equal(getAuthToken(storage), 'current-token')
+  assert.equal(getAuthToken(storage), null)
   assert.deepEqual(getAuthUser(storage), user)
   assert.equal(storage.getItem('salespilot_token'), null)
   assert.equal(storage.getItem('salespilot_user'), null)

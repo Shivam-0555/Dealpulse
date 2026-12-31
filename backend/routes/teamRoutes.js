@@ -7,12 +7,17 @@ const Company = require("../models/Company");
 const { AppError } = require("../middleware/errorHandler");
 const { requireAuth } = require("../middleware/auth");
 const { requireRole } = require("../middleware/rbac");
+const { getDescendantUserIds } = require("../middleware/tenantAccess");
 const emailService = require("../services/emailService");
 
 const router = express.Router();
 
 const validEmail = (value) =>
   typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+const validNewPassword = (value) =>
+  typeof value === "string" &&
+  value.length >= 8 &&
+  Buffer.byteLength(value, "utf8") <= 72;
 const roleAliases = {
   company_admin: "admin",
   sales_manager: "manager",
@@ -180,10 +185,10 @@ router.delete("/invitations/:id", requireAuth, requireRole("company_admin"), asy
 router.post("/invitations/accept", async (req, res) => {
   const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
-  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  const password = req.body?.password;
   if (!token) throw new AppError("Invitation token is required", 400, "VALIDATION_ERROR");
-  if (!name || password.length < 8) {
-    throw new AppError("Name and a password of at least 8 characters are required", 400, "VALIDATION_ERROR");
+  if (!name || !validNewPassword(password)) {
+    throw new AppError("Name and a password of 8 or more characters and at most 72 UTF-8 bytes are required", 400, "VALIDATION_ERROR");
   }
 
   const invitation = await Invitation.findOne({
@@ -237,6 +242,13 @@ router.put("/members/:id", requireAuth, requireRole("company_admin"), async (req
     throw new AppError("Active must be true or false", 400, "VALIDATION_ERROR");
   }
   if (req.body.managerId !== undefined && req.body.managerId !== null) {
+    const descendants = await getDescendantUserIds(req.user.companyId, req.params.id);
+    if (
+      String(req.body.managerId) === String(req.params.id) ||
+      descendants.includes(String(req.body.managerId))
+    ) {
+      throw new AppError("A team member cannot report to themselves or their own descendant", 400, "VALIDATION_ERROR");
+    }
     const manager = await User.findOne({
       _id: req.body.managerId,
       companyId: req.user.companyId,

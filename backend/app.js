@@ -4,6 +4,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const { rateLimit } = require("express-rate-limit");
 const cookieParser = require("cookie-parser");
+const csrfProtection = require("./middleware/csrfProtection");
 
 const app = express();
 
@@ -65,6 +66,7 @@ app.use(
   })
 );
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+app.use("/api", csrfProtection);
 
 if (process.env.RATE_LIMIT_ENABLED !== "false") {
   app.use(
@@ -86,6 +88,7 @@ const authRoutes = require("./routes/authRoutes");
 const customerRoutes = require("./routes/customerRoutes");
 const teamRoutes = require("./routes/teamRoutes");
 const platformRoutes = require("./routes/platformRoutes");
+const telegramRoutes = require("./routes/telegramRoutes");
 const apiAuth = require("./middleware/auth");
 const { requireAuth } = require("./middleware/auth");
 const { requireCompanyMembership } = require("./middleware/tenantAccess");
@@ -112,6 +115,7 @@ app.use("/api/follow-ups", apiAuth, requireCompanyMembership, followUpRoutes);
 app.use("/api/analytics", apiAuth, requireCompanyMembership, analyticsRoutes);
 app.use("/api/kipps", apiAuth, requireCompanyMembership, kippsRoutes);
 app.use("/api/whatsapp", whatsappRoutes);
+app.use("/api/telegram", telegramRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/customers", requireAuth, requireCompanyMembership, customerRoutes);
 app.use("/api/team", teamRoutes);

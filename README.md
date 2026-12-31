@@ -17,7 +17,7 @@ Traditional workflows make it difficult for sales teams to identify promising le
 
 ## 💡 Our Solution
 
-Dealpulse brings lead management, AI-powered intelligence, and customer communication together in one platform.
+Dealpulse provides company-scoped workspaces, role-based CRM access, lead management, AI-powered intelligence, and customer communication.
 
 It helps businesses organize customer data, analyze leads, prioritize opportunities, and take action through integrated WhatsApp communication.
 
@@ -27,6 +27,7 @@ It helps businesses organize customer data, analyze leads, prioritize opportunit
 - **AI Intelligence:** Analyze lead information, generate insights, and support lead prioritization.
 - **Smart Lead Scoring:** Classify leads into Hot, Warm, and Cold categories.
 - **WhatsApp Integration:** Send and receive customer messages through Twilio.
+- **Telegram Integration:** Connect a company-owned Telegram bot for inbound and outbound conversations.
 - **Conversations:** Maintain centralized customer communication history.
 - **Customer Management:** Manage customer profiles and CRM notes.
 - **Follow-ups:** Organize customer follow-up activities.
@@ -77,11 +78,31 @@ It helps businesses organize customer data, analyze leads, prioritize opportunit
 
 ## 🔐 Security
 
-- Backend-managed API credentials.
+- Company-scoped backend authorization for CRM data.
 - Environment-based configuration.
-- Protected authentication and API access.
+- Short-lived HttpOnly access cookies, rotating refresh tokens, session revocation, and CSRF checks.
 - Customer data stored centrally in MongoDB.
-- Twilio credentials never exposed in frontend code.
+- Twilio and Telegram credentials never returned to the frontend.
+
+## Operations and tenant ownership
+
+The backend uses `JWT_SECRET` (at least 32 characters in production), `CORS_ORIGINS`, and secure cookies. Telegram bot configuration additionally requires `TELEGRAM_WEBHOOK_BASE_URL` (HTTPS) and a 32-byte `TELEGRAM_ENCRYPTION_KEY` encoded as 64 hexadecimal characters. Twilio inbound messages require a verified `WHATSAPP_COMPANY_ID`; they are not assigned to a default workspace.
+
+To inventory records with missing or null `companyId`, explicitly set `MONGO_URI` to the intended database and run:
+
+```sh
+node backend/scripts/tenantOwnershipAudit.js
+```
+
+The audit is read-only by default and reports record IDs and counts. Applying ownership requires a reviewed JSON mapping with `model`, `recordId`, `companyId`, `verifiedBy`, and `evidence` for each record, plus explicit `--apply` and `--approval=<review-reference>` arguments. Existing ownership conflicts are rejected; unmapped records remain unchanged. The script does not delete records.
+
+Create the initial platform administrator once, using `SUPER_ADMIN_NAME`, `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` (at least 16 characters), and an explicitly selected `MONGO_URI`:
+
+```sh
+node backend/scripts/bootstrapSuperAdmin.js --confirm
+```
+
+The bootstrap refuses to modify an existing account and never prints the password.
 
 ## 🚀 Live Application
 

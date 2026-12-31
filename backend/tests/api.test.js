@@ -5,6 +5,8 @@ const twilio = require("twilio");
 
 process.env.NODE_ENV = "test";
 process.env.RATE_LIMIT_ENABLED = "false";
+process.env.AUTH_LEGACY_BEARER = "true";
+process.env.AUTH_RATE_LIMIT_MAX = "100";
 process.env.AI_PROVIDER = "heuristic";
 process.env.JWT_SECRET = "integration-test-secret-at-least-32-characters";
 process.env.API_KEY = "integration-test-api-key";
@@ -18,6 +20,7 @@ const Customer = require("../models/Customer");
 const Conversation = require("../models/Conversation");
 const User = require("../models/User");
 const Company = require("../models/Company");
+const AuthSession = require("../models/AuthSession");
 
 let server;
 let baseUrl;
@@ -40,14 +43,36 @@ const testUserEmails = [
 const clearTestFixtures = async () => {
   const testLeads = await Lead.find({ email: { $in: testLeadEmails } }).select("_id");
   const customers = await Customer.find({ phone: { $in: testCustomerPhones } }).select("_id");
+  const users = await User.find({ email: { $in: testUserEmails } }).select("_id companyId");
+  const companyIds = users.map((user) => user.companyId).filter(Boolean);
   await Conversation.deleteMany({
-    customer: { $in: customers.map((customer) => customer._id) },
+    $or: [
+      { customer: { $in: customers.map((customer) => customer._id) } },
+      ...(companyIds.length ? [{ companyId: { $in: companyIds } }] : []),
+    ],
   });
   await Promise.all([
-    FollowUp.deleteMany({ lead: { $in: testLeads.map((lead) => lead._id) } }),
-    Lead.deleteMany({ email: { $in: testLeadEmails } }),
-    Customer.deleteMany({ phone: { $in: testCustomerPhones } }),
-    User.deleteMany({ email: { $in: testUserEmails } }),
+    FollowUp.deleteMany({
+      $or: [
+        { lead: { $in: testLeads.map((lead) => lead._id) } },
+        ...(companyIds.length ? [{ companyId: { $in: companyIds } }] : []),
+      ],
+    }),
+    Lead.deleteMany({
+      $or: [
+        { email: { $in: testLeadEmails } },
+        ...(companyIds.length ? [{ companyId: { $in: companyIds } }] : []),
+      ],
+    }),
+    Customer.deleteMany({
+      $or: [
+        { phone: { $in: testCustomerPhones } },
+        ...(companyIds.length ? [{ companyId: { $in: companyIds } }] : []),
+      ],
+    }),
+    AuthSession.deleteMany({ userId: { $in: users.map((user) => user._id) } }),
+    User.deleteMany({ _id: { $in: users.map((user) => user._id) } }),
+    Company.deleteMany({ _id: { $in: companyIds } }),
   ]);
 };
 

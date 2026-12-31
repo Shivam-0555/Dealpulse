@@ -19,6 +19,13 @@ const customerSchema = new mongoose.Schema(
 
 customerSchema.index({ lead: 1 });
 customerSchema.index({ companyId: 1, phone: 1 }, { unique: true });
+customerSchema.index(
+  { companyId: 1, providerCustomerId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { providerCustomerId: { $type: "string", $gt: "" } },
+  }
+);
 
 module.exports =
   mongoose.models.Customer || mongoose.model("Customer", customerSchema);

@@ -1,6 +1,8 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+const AuthSession = require("../models/AuthSession");
 const { AppError } = require("./errorHandler");
+const { ACCESS_COOKIE } = require("../services/authSessionService");
 
 const apiAuth = (req, res, next) => {
   const expectedKey = process.env.API_KEY;
@@ -11,16 +13,18 @@ const apiAuth = (req, res, next) => {
       ? authorization.slice(7)
       : null;
 
-  if (expectedKey && (headerKey === expectedKey || bearerKey === expectedKey)) {
-    if (process.env.NODE_ENV === "test" && !bearerKey) return next();
+  if (
+    process.env.NODE_ENV === "test" &&
+    expectedKey &&
+    headerKey === expectedKey &&
+    !bearerKey
+  ) {
+    return next();
   }
-  if (!expectedKey && process.env.JWT_SECRET) {
+  if (bearerKey || req.cookies?.[ACCESS_COOKIE]) {
     return module.exports.requireAuth(req, res, next);
   }
-  if (expectedKey && process.env.JWT_SECRET && bearerKey) {
-    return module.exports.requireAuth(req, res, next);
-  }
-  if (!expectedKey) {
+  if (!process.env.JWT_SECRET && !expectedKey) {
     return next(
       new AppError(
         "JWT_SECRET must be configured for authenticated API access",
@@ -39,7 +43,7 @@ module.exports.requireAuth = async (req, res, next) => {
   try {
     const authorization = req.get("authorization");
     const bearer = authorization?.startsWith("Bearer ") ? authorization.slice(7) : null;
-    const token = bearer || req.cookies?.access_token;
+    const token = bearer || req.cookies?.[ACCESS_COOKIE];
 
     if (!token) throw new AppError("Authentication is required", 401, "UNAUTHORIZED");
     if (!process.env.JWT_SECRET) throw new AppError("JWT_SECRET is required", 503, "INTEGRATION_NOT_CONFIGURED");
@@ -52,6 +56,21 @@ module.exports.requireAuth = async (req, res, next) => {
         Number(payload.sessionVersion) !== Number(user.sessionVersion || 0)) {
       throw new AppError("Invalid or expired authentication token", 401, "UNAUTHORIZED");
     }
+    if (payload.sid) {
+      const session = await AuthSession.findOne({
+        _id: payload.sid,
+        userId: user._id,
+        revokedAt: null,
+        expiresAt: { $gt: new Date() },
+      }).select("_id lastUsedAt");
+      if (!session) throw new AppError("Session is revoked or expired", 401, "UNAUTHORIZED");
+      if (Date.now() - new Date(session.lastUsedAt).getTime() > 5 * 60 * 1000) {
+        await AuthSession.updateOne(
+          { _id: session._id, revokedAt: null },
+          { $set: { lastUsedAt: new Date() } }
+        );
+      }
+    }
 
     req.user = {
       id: String(user._id),
@@ -59,6 +78,7 @@ module.exports.requireAuth = async (req, res, next) => {
       email: user.email,
       role: user.role,
       companyId: user.companyId ? String(user.companyId) : null,
+      sessionId: payload.sid ? String(payload.sid) : null,
     };
     return next();
   } catch (error) {

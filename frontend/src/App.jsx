@@ -5,15 +5,43 @@ import './App.css'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 
+const getCsrfToken = () => {
+  const cookieNames = window.location.protocol === 'https:'
+    ? ['__Host-csrf_token=', 'csrf_token=']
+    : ['csrf_token=', '__Host-csrf_token=']
+  const cookie = document.cookie
+    .split('; ')
+    .find((item) => cookieNames.some((name) => item.startsWith(name)))
+  if (!cookie) return ''
+  const cookieName = cookieNames.find((name) => cookie.startsWith(name))
+  return decodeURIComponent(cookie.slice(cookieName.length))
+}
+
+let refreshRequest
+const authPathsWithoutRefresh = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/refresh',
+  '/auth/migrate-session',
+]
+const skipsSessionExpiryEvent = authPathsWithoutRefresh
+
 const api = async (path, options = {}) => {
   const token = getAuthToken()
+  const csrfToken = getCsrfToken()
   let response
   try {
     response = await fetch(`${API_BASE_URL}/api${path}`, {
       ...options,
+      credentials: options.credentials || 'include',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(csrfToken && !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase())
+          ? { 'X-CSRF-Token': csrfToken }
+          : {}),
         ...(options.headers || {}),
       },
     })
@@ -24,6 +52,35 @@ const api = async (path, options = {}) => {
         : 'Cannot connect to the server. Check your connection and try again.')
     }
     throw requestError
+  }
+
+  const skipRefresh = authPathsWithoutRefresh.some((authPath) => path.startsWith(authPath))
+  if (response.status === 401 && !skipRefresh) {
+    try {
+      if (csrfToken && !refreshRequest) {
+        const refreshHeaders = { 'Content-Type': 'application/json' }
+        refreshHeaders['X-CSRF-Token'] = csrfToken
+        refreshRequest = fetch(`${API_BASE_URL}/api/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: refreshHeaders,
+        }).then((refreshed) => refreshed.ok)
+          .finally(() => { refreshRequest = null })
+      }
+      if (refreshRequest && await refreshRequest) {
+        response = await fetch(`${API_BASE_URL}/api${path}`, {
+          ...options,
+          credentials: options.credentials || 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(options.headers || {}),
+          },
+        })
+      }
+    } catch (requestError) {
+      if (!(requestError instanceof TypeError)) throw requestError
+    }
   }
 
   const contentType = response.headers.get('content-type') || ''
@@ -41,7 +98,9 @@ const api = async (path, options = {}) => {
     throw new Error('The server returned invalid JSON. Please try again.')
   }
   if (!response.ok) {
-    if (response.status === 401 && token) {
+    const skipExpiryEvent = skipsSessionExpiryEvent.some((authPath) => path.startsWith(authPath))
+    const emptyBootstrap = path === '/auth/me' && !token && !csrfToken
+    if (response.status === 401 && !skipExpiryEvent && !emptyBootstrap) {
       clearAuthStorage()
       window.dispatchEvent(new Event('dealpulse:session-expired'))
     }
@@ -576,9 +635,26 @@ function ConversationsPage({ notify, active }) {
     setFormError('')
     setShowForm(true)
   }
-  const sendWhatsApp = async (event) => {
+  const sendConversationMessage = async (event) => {
     event.preventDefault()
     if (!selected || !text.trim()) return
+    if (selected.provider === 'telegram') {
+      setSending(true)
+      setError('')
+      try {
+        await api(`/telegram/conversations/${selected._id}/messages`, {
+          method: 'POST',
+          body: JSON.stringify({ text: text.trim() }),
+        })
+        const latest = await api(`/whatsapp/conversations/${selected._id}`)
+        setSelected(latest.data)
+        setText('')
+        notify('Telegram message sent')
+        load()
+      } catch (requestError) { setError(requestError.message) }
+      finally { setSending(false) }
+      return
+    }
     if (!whatsappStatus?.outbound?.configured) {
       const missing = whatsappStatus?.outbound?.missing || []
       setError(missing.length
@@ -625,7 +701,7 @@ function ConversationsPage({ notify, active }) {
       })
       setSelected(response.data)
       setText('')
-      notify('CRM note added; not sent to WhatsApp')
+      notify('CRM note added; not sent externally')
       load()
     } catch (requestError) { setError(requestError.message) }
     finally { setSending(false) }
@@ -668,7 +744,10 @@ function ConversationsPage({ notify, active }) {
   }
   const displayStatus = (status) => status === 'active' ? 'Open' : status === 'pending' ? 'Pending' : status === 'closed' ? 'Closed' : status
   const messageLabel = (message) => {
-    if (message.status === 'manual') return 'CRM note · not sent to WhatsApp'
+    if (message.status === 'manual') return 'CRM note · not sent externally'
+    if (selected?.provider === 'telegram') {
+      return message.direction === 'inbound' ? 'Received via Telegram' : 'Sent via Telegram'
+    }
     if (message.direction === 'inbound') return 'Received via WhatsApp'
     if (message.status === 'accepted') return 'Accepted by Twilio · delivery pending'
     if (message.status === 'delivered') return 'Delivered by WhatsApp'
@@ -682,7 +761,7 @@ function ConversationsPage({ notify, active }) {
       <PageHeader eyebrow="COMMUNICATION" title="Conversations" action={customers.length ? 'New conversation' : undefined} onAction={openCreate} />
       {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
       {whatsappStatusError && <div className="inline-error" role="alert">Could not check WhatsApp configuration: {whatsappStatusError}</div>}
-      {whatsappStatus && !whatsappStatus.outbound.configured && <div className="integration-notice" role="status">Twilio WhatsApp sending is not configured. Set {whatsappStatus.outbound.missing.join(', ')} in the backend environment. CRM notes can still be added without sending externally.</div>}
+      {whatsappStatus && !whatsappStatus.outbound.configured && selected?.provider !== 'telegram' && <div className="integration-notice" role="status">Twilio WhatsApp sending is not configured. Set {whatsappStatus.outbound.missing.join(', ')} in the backend environment. CRM notes can still be added without sending externally.</div>}
       <div className="conversation-toolbar panel">
         <label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customer, lead or message..." /></label>
         <div className="filters"><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">All statuses</option><option>Open</option><option>Pending</option><option>Closed</option></select></div>
@@ -716,11 +795,11 @@ function ConversationsPage({ notify, active }) {
                   <p>{message.text}</p>
                   <small>{messageLabel(message)} · {message.createdAt ? new Date(message.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : ''}</small>
                 </div>
-              )) : <div className="empty-state"><strong>No messages yet</strong><p>Send the first WhatsApp message or add a CRM-only note.</p></div>}
+              )) : <div className="empty-state"><strong>No messages yet</strong><p>Send the first message or add a CRM-only note.</p></div>}
             </div>
-            <form className="message-form" onSubmit={sendWhatsApp}>
-              <input required maxLength={5000} value={text} onChange={(event) => setText(event.target.value)} placeholder="Write a WhatsApp message or CRM note..." />
-              <button className="primary-button" type="submit" disabled={sending || !whatsappStatus?.outbound?.configured}>{sending ? 'Sending...' : 'Send WhatsApp'}</button>
+            <form className="message-form" onSubmit={sendConversationMessage}>
+              <input required maxLength={5000} value={text} onChange={(event) => setText(event.target.value)} placeholder={`Write a ${selected.provider === 'telegram' ? 'Telegram' : 'WhatsApp'} message or CRM note...`} />
+              <button className="primary-button" type="submit" disabled={sending || (selected.provider !== 'telegram' && !whatsappStatus?.outbound?.configured)}>{sending ? 'Sending...' : selected.provider === 'telegram' ? 'Send Telegram' : 'Send WhatsApp'}</button>
               <button className="secondary-button" type="button" onClick={addCrmNote} disabled={sending || !text.trim()}>{sending ? 'Saving...' : 'Add CRM note'}</button>
             </form>
           </> : <div className="empty-state"><strong>Select a conversation</strong><p>Choose a conversation to view its complete message history.</p></div>}
@@ -1200,6 +1279,12 @@ function TeamPage({ user, notify, active }) {
 function SettingsPage({ user, notify, active }) {
   const [profile, setProfile] = useState({ name: user?.name || '' })
   const [company, setCompany] = useState({ name: '' })
+  const [sessions, setSessions] = useState([])
+  const [sessionError, setSessionError] = useState('')
+  const [telegramIntegrations, setTelegramIntegrations] = useState([])
+  const [telegramToken, setTelegramToken] = useState('')
+  const [telegramError, setTelegramError] = useState('')
+  const [telegramBusy, setTelegramBusy] = useState(false)
   const [error, setError] = useState('')
   const [whatsappStatus, setWhatsappStatus] = useState(null)
   const [whatsappStatusError, setWhatsappStatusError] = useState('')
@@ -1213,10 +1298,24 @@ function SettingsPage({ user, notify, active }) {
       .catch((requestError) => {
         if (!cancelled) setWhatsappStatusError(requestError.message)
       })
+    api('/auth/sessions')
+      .then((response) => {
+        if (!cancelled) { setSessions(response.data); setSessionError('') }
+      })
+      .catch((requestError) => {
+        if (!cancelled) setSessionError(requestError.message)
+      })
     if (['admin', 'company_admin'].includes(user?.role)) {
       api('/team/company')
         .then((response) => setCompany({ name: response.data.name || '' }))
         .catch(() => {})
+      api('/telegram/integrations')
+        .then((response) => {
+          if (!cancelled) { setTelegramIntegrations(response.data); setTelegramError('') }
+        })
+        .catch((requestError) => {
+          if (!cancelled) setTelegramError(requestError.message)
+        })
     }
     return () => { cancelled = true }
   }, [active, user?.role])
@@ -1230,6 +1329,73 @@ function SettingsPage({ user, notify, active }) {
       await api('/team/company', { method: 'PUT', body: JSON.stringify(company) })
       notify('Company settings updated')
     } catch (requestError) { setError(requestError.message) }
+  }
+  const submitTelegramIntegration = async (event) => {
+    event.preventDefault()
+    setTelegramBusy(true)
+    setTelegramError('')
+    try {
+      await api('/telegram/integrations', {
+        method: 'POST',
+        body: JSON.stringify({ botToken: telegramToken }),
+      })
+      setTelegramToken('')
+      notify('Telegram bot connected')
+      const response = await api('/telegram/integrations')
+      setTelegramIntegrations(response.data)
+    } catch (requestError) {
+      setTelegramError(requestError.message)
+    } finally {
+      setTelegramBusy(false)
+    }
+  }
+  const activateTelegramIntegration = async (id) => {
+    setTelegramBusy(true)
+    setTelegramError('')
+    try {
+      await api(`/telegram/integrations/${id}/activate`, { method: 'POST' })
+      notify('Telegram webhook activated')
+      const response = await api('/telegram/integrations')
+      setTelegramIntegrations(response.data)
+    } catch (requestError) {
+      setTelegramError(requestError.message)
+    } finally {
+      setTelegramBusy(false)
+    }
+  }
+  const removeTelegramIntegration = async (id) => {
+    setTelegramBusy(true)
+    setTelegramError('')
+    try {
+      await api(`/telegram/integrations/${id}`, { method: 'DELETE' })
+      notify('Telegram bot disconnected')
+      setTelegramIntegrations((items) => items.filter((item) => item._id !== id))
+    } catch (requestError) {
+      setTelegramError(requestError.message)
+    } finally {
+      setTelegramBusy(false)
+    }
+  }
+  const revokeSession = async (sessionId, current) => {
+    setSessionError('')
+    try {
+      await api(`/auth/sessions/${sessionId}`, { method: 'DELETE' })
+      if (current) {
+        clearAuthStorage()
+        window.location.reload()
+        return
+      }
+      setSessions((items) => items.filter((item) => item._id !== sessionId))
+      notify('Device session revoked')
+    } catch (requestError) { setSessionError(requestError.message) }
+  }
+  const revokeAllSessions = async () => {
+    setSessionError('')
+    try {
+      await api('/auth/sessions', { method: 'DELETE' })
+      clearAuthStorage()
+      window.location.reload()
+    } catch (requestError) { setSessionError(requestError.message) }
   }
   return (
     <div className="page">
@@ -1274,6 +1440,59 @@ function SettingsPage({ user, notify, active }) {
                 </div>
               </>}
           <a className="secondary-button" href={`${API_BASE_URL}/api/health`} target="_blank" rel="noreferrer">Check API health</a>
+        </article>
+        <article className="panel settings-card">
+          <PanelHeader title="Telegram integration" subtitle="Each bot is explicitly mapped to this company workspace" />
+          {['admin', 'company_admin'].includes(user?.role) ? <>
+            <form className="settings-form" onSubmit={submitTelegramIntegration}>
+              <label>Telegram bot token
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={telegramToken}
+                  onChange={(event) => setTelegramToken(event.target.value)}
+                  placeholder="Paste the token from BotFather"
+                  required
+                />
+              </label>
+              <p className="integration-notice">The backend encrypts the token and configures a verified HTTPS webhook. It is not shown again.</p>
+              {telegramError && <div className="integration-status-error" role="alert">{telegramError}</div>}
+              <button className="primary-button" type="submit" disabled={telegramBusy}>{telegramBusy ? 'Connecting...' : 'Connect Telegram bot'}</button>
+            </form>
+            <div className="team-list">
+              {telegramIntegrations.map((integration) => (
+                <article className="team-row" key={integration._id}>
+                  <div className={`status-dot ${integration.status === 'active' ? 'ready' : 'not-ready'}`} />
+                  <div className="team-member">
+                    <strong>{integration.botUsername ? `@${integration.botUsername}` : 'Telegram bot'}</strong>
+                    <span>{integration.status}{integration.lastError ? ` · ${integration.lastError}` : ''}</span>
+                  </div>
+                  {integration.status !== 'active' && <button className="secondary-button" type="button" disabled={telegramBusy} onClick={() => activateTelegramIntegration(integration._id)}>Retry</button>}
+                  <button className="danger-button" type="button" disabled={telegramBusy} onClick={() => removeTelegramIntegration(integration._id)}>Disconnect</button>
+                </article>
+              ))}
+              {telegramIntegrations.length === 0 && !telegramError && <p className="integration-status-error">No Telegram bots are connected.</p>}
+            </div>
+          </> : <p className="integration-status-error">Only Company Admins can configure messaging providers.</p>}
+        </article>
+        <article className="panel settings-card">
+          <PanelHeader title="Active sessions" subtitle="Review and revoke access on individual devices" />
+          {sessionError && <div className="integration-status-error" role="alert">{sessionError}</div>}
+          <div className="team-list">
+            {sessions.map((session) => (
+              <article className="team-row session-row" key={session._id}>
+                <div className="team-member">
+                  <strong>{session.current ? 'This device' : (session.userAgent || 'Device session')}</strong>
+                  <span>Last active {new Date(session.lastUsedAt || session.createdAt).toLocaleString()}</span>
+                </div>
+                {session.current
+                  ? <span className="session-current">Current</span>
+                  : <button className="danger-button" type="button" onClick={() => revokeSession(session._id, false)}>Revoke</button>}
+              </article>
+            ))}
+            {sessions.length === 0 && !sessionError && <p className="integration-status-error">No active device sessions.</p>}
+          </div>
+          {sessions.length > 0 && <button className="danger-button session-revoke-all" type="button" onClick={revokeAllSessions}>Sign out all devices</button>}
         </article>
       </section>
     </div>
@@ -1334,13 +1553,39 @@ export default function App() {
     return getAuthUser()
   }, [])
   const [user, setUser] = useState(storedUser)
-  const [tokenState, setTokenState] = useState(getAuthToken())
+  const [tokenState, setTokenState] = useState(Boolean(storedUser))
+  const [sessionReady, setSessionReady] = useState(false)
   const [active, setActive] = useState('dashboard')
   const [visitedPages, setVisitedPages] = useState(() => new Set(['dashboard']))
   const [toast, setToast] = useState('')
   const [sessionMessage, setSessionMessage] = useState('')
   useEffect(() => {
+    let active = true
+    api('/auth/me')
+      .then(async (response) => {
+        if (!active) return
+        if (getAuthToken()) {
+          await api('/auth/migrate-session', { method: 'POST' })
+          clearAuthStorage()
+        }
+        saveAuthUser(response.data)
+        setUser(response.data)
+        setTokenState(true)
+      })
+      .catch(() => {
+        if (!active) return
+        clearAuthStorage()
+        setUser(null)
+        setTokenState(false)
+      })
+      .finally(() => {
+        if (active) setSessionReady(true)
+      })
+    return () => { active = false }
+  }, [])
+  useEffect(() => {
     const handleSessionExpired = () => {
+      clearAuthStorage()
       setUser(null)
       setTokenState(null)
       setActive('dashboard')
@@ -1356,14 +1601,16 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   const logout = async () => {
-    try { await api('/auth/logout', { method: 'POST' }) } catch {}
+    try { await api('/auth/logout', { method: 'POST' }) }
+    catch (error) { notify(error.message || 'Could not revoke the server session.') }
     clearAuthStorage()
     setUser(null)
     setTokenState(null)
     setActive('dashboard')
     setSessionMessage('')
   }
-  if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(getAuthToken()); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
+  if (!sessionReady) return <div className="login-page"><LoadingState label="Restoring session" /></div>
+  if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(true); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
   if (user.role === 'super_admin') return <SuperAdminDashboard user={user} onLogout={logout} />
   const pages = [
     ['dashboard', <Dashboard key="dashboard" onNavigate={navigate} active={active === 'dashboard'} />],

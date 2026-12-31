@@ -27,8 +27,7 @@ export const saveAuthUser = (user, storage = localStorage) => {
   storage.setItem(CURRENT_USER_KEY, JSON.stringify(user))
 }
 
-export const saveAuthSession = (token, user, storage = localStorage) => {
+export const saveAuthSession = (_token, user, storage = localStorage) => {
   clearAuthStorage(storage)
-  storage.setItem(CURRENT_TOKEN_KEY, token)
   saveAuthUser(user, storage)
 }

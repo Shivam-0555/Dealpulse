@@ -43,6 +43,11 @@ const conversationSchema = new mongoose.Schema(
     channel: { type: String, default: "crm", trim: true },
     provider: { type: String, default: "manual", trim: true },
     providerConversationId: { type: String, trim: true, default: "" },
+    providerIntegrationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "TelegramIntegration",
+      default: null,
+    },
     status: {
       type: String,
       enum: ["Open", "Pending", "Closed", "active", "closed", "pending"],
@@ -57,6 +62,13 @@ conversationSchema.index({ customer: 1, updatedAt: -1 });
 conversationSchema.index({ lead: 1, updatedAt: -1 });
 conversationSchema.index({ status: 1, updatedAt: -1 });
 conversationSchema.index({ companyId: 1, updatedAt: -1 });
+conversationSchema.index(
+  { companyId: 1, providerIntegrationId: 1, providerConversationId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { providerIntegrationId: { $type: "objectId" } },
+  }
+);
 
 module.exports =
   mongoose.models.Conversation ||

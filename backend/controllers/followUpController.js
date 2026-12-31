@@ -120,14 +120,20 @@ exports.getFollowUps = async (req, res) => {
   const filter = req.user?.companyId
     ? { companyId: req.user.companyId, ...filters[view] }
     : { ...filters[view] };
+  let visibleLeadIds = null;
   if (req.user?.companyId && normalizeRole(req.user.role) !== "company_admin") {
-    filter.lead = { $in: (await getVisibleLeadIds(req)) || [] };
+    visibleLeadIds = (await getVisibleLeadIds(req)) || [];
+    filter.lead = { $in: visibleLeadIds };
   }
   if (req.query.leadId !== undefined) {
     if (typeof req.query.leadId !== "string" || !validId.test(req.query.leadId)) {
       throw new AppError("Lead id is invalid", 400, "VALIDATION_ERROR");
     }
-    filter.lead = req.query.leadId;
+    if (visibleLeadIds && !visibleLeadIds.some((id) => String(id) === req.query.leadId)) {
+      filter.lead = { $in: [] };
+    } else {
+      filter.lead = req.query.leadId;
+    }
   }
 
   const sort = view === "history" ? { completedAt: -1 } : { dueAt: 1 };
