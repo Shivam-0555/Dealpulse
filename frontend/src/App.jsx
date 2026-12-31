@@ -1284,6 +1284,51 @@ function ProfilePage({ user, notify, active }) {
   return <SettingsPage user={user} notify={notify} active={active} />
 }
 
+function SuperAdminDashboard({ user, onLogout }) {
+  const [overview, setOverview] = useState(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    api('/platform/overview')
+      .then((response) => setOverview(response.data))
+      .catch((requestError) => setError(requestError.message))
+      .finally(() => setLoading(false))
+  }, [])
+  return (
+    <div className="platform-shell">
+      <header className="platform-header">
+        <div><p className="eyebrow">HEADPLUS PLATFORM</p><h1>Super Admin</h1></div>
+        <div className="platform-user"><span>{user.name}</span><button className="secondary-button" onClick={onLogout}>Sign out</button></div>
+      </header>
+      <main className="platform-content">
+        {error && <div className="inline-error" role="alert">{error}</div>}
+        {loading ? <LoadingState label="Loading platform overview" /> : overview && <>
+          <section className="stats-grid">
+            <StatCard label="Companies" value={overview.totals.companies} tone="purple" />
+            <StatCard label="Users" value={overview.totals.users} tone="blue" />
+            <StatCard label="Leads" value={overview.totals.leads} tone="green" />
+          </section>
+          <section className="panel platform-companies">
+            <PanelHeader title="Company workspaces" subtitle="Platform-wide read-only overview" />
+            <div className="table-wrap">
+              <table><thead><tr><th>Company</th><th>Users</th><th>Leads</th><th>Customers</th><th>Conversations</th><th>Follow-ups</th></tr></thead>
+                <tbody>{overview.companies.map((company) => <tr key={company._id}>
+                  <td><strong>{company.name}</strong><small>{company.slug}</small></td>
+                  <td>{company.counts.users}</td>
+                  <td>{company.counts.leads}</td>
+                  <td>{company.counts.customers}</td>
+                  <td>{company.counts.conversations}</td>
+                  <td>{company.counts.followUps}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+          </section>
+        </>}
+      </main>
+    </div>
+  )
+}
+
 export default function App() {
   const storedUser = useMemo(() => {
     return getAuthUser()
@@ -1319,6 +1364,7 @@ export default function App() {
     setSessionMessage('')
   }
   if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(getAuthToken()); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
+  if (user.role === 'super_admin') return <SuperAdminDashboard user={user} onLogout={logout} />
   const pages = [
     ['dashboard', <Dashboard key="dashboard" onNavigate={navigate} active={active === 'dashboard'} />],
     ['leads', <LeadsPage key="leads" notify={notify} active={active === 'leads'} />],
