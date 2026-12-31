@@ -4,6 +4,16 @@ import { isValidWhatsAppNumber, normalizeWhatsAppNumber } from './phoneNumber.js
 import './App.css'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
+const roleLabels = {
+  super_admin: 'Super Admin',
+  admin: 'Company Admin',
+  company_admin: 'Company Admin',
+  manager: 'Sales Manager',
+  sales_manager: 'Sales Manager',
+  agent: 'Sales Executive',
+  sales_executive: 'Sales Executive',
+}
+const getRoleLabel = (role) => roleLabels[role] || role || 'Sales Executive'
 
 const getCsrfToken = () => {
   const cookieNames = window.location.protocol === 'https:'
@@ -16,6 +26,15 @@ const getCsrfToken = () => {
   const cookieName = cookieNames.find((name) => cookie.startsWith(name))
   return decodeURIComponent(cookie.slice(cookieName.length))
 }
+
+const buildRequestHeaders = (options, token, csrfToken) => ({
+  'Content-Type': 'application/json',
+  ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  ...(csrfToken && !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase())
+    ? { 'X-CSRF-Token': csrfToken }
+    : {}),
+  ...(options.headers || {}),
+})
 
 let refreshRequest
 const authPathsWithoutRefresh = [
@@ -36,14 +55,7 @@ const api = async (path, options = {}) => {
     response = await fetch(`${API_BASE_URL}/api${path}`, {
       ...options,
       credentials: options.credentials || 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(csrfToken && !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase())
-          ? { 'X-CSRF-Token': csrfToken }
-          : {}),
-        ...(options.headers || {}),
-      },
+      headers: buildRequestHeaders(options, token, csrfToken),
     })
   } catch (requestError) {
     if (requestError instanceof TypeError) {
@@ -68,14 +80,11 @@ const api = async (path, options = {}) => {
           .finally(() => { refreshRequest = null })
       }
       if (refreshRequest && await refreshRequest) {
+        const refreshedCsrfToken = getCsrfToken()
         response = await fetch(`${API_BASE_URL}/api${path}`, {
           ...options,
           credentials: options.credentials || 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            ...(options.headers || {}),
-          },
+          headers: buildRequestHeaders(options, token, refreshedCsrfToken),
         })
       }
     } catch (requestError) {
@@ -137,7 +146,7 @@ function Login({ onAuthenticated, sessionMessage }) {
   const [success, setSuccess] = useState('')
   const submit = async (event) => {
     event.preventDefault()
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setSuccess('')
     try {
       if (mode === 'forgot') {
         const response = await api('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email: form.email }) })
@@ -149,13 +158,13 @@ function Login({ onAuthenticated, sessionMessage }) {
         window.history.replaceState({}, '', window.location.pathname)
         setMode('login')
         setForm({ ...form, password: '' })
-        setError('Password reset successfully. Sign in with your new password.')
+        setSuccess('Password reset successfully. Sign in with your new password.')
       } else if (mode === 'invite') {
         await api('/team/invitations/accept', { method: 'POST', body: JSON.stringify({ token: inviteToken, name: form.name, password: form.password }) })
         window.history.replaceState({}, '', window.location.pathname)
         setMode('login')
         setForm({ ...form, name: '', password: '' })
-        setError('Invitation accepted. Sign in to your workspace.')
+        setSuccess('Invitation accepted. Sign in to your workspace.')
       } else {
         const response = await api(`/auth/${mode}`, { method: 'POST', body: JSON.stringify(form) })
         saveAuthSession(response.data.token, response.data.user)
@@ -221,15 +230,18 @@ function Sidebar({ active, onChange, user, onLogout }) {
     ['analytics', 'Analytics', 'chart'],
     ['follow-ups', 'Follow-ups', 'calendar'],
     ['intelligence', 'AI Intelligence', 'spark'],
-    ['team', 'Team Management', 'users'],
   ]
+  if (['admin', 'company_admin'].includes(user?.role)) {
+    nav.push(['team', 'Team Management', 'users'])
+  }
+  nav.push(['profile', 'Settings', 'settings'])
   return (
     <aside className="sidebar">
       <button className="brand" onClick={() => onChange('dashboard')}><img src="/dealpulse-logo.png" alt="" /><span>Dealpulse</span></button>
-      <nav>{nav.map(([id, label, icon]) => <button key={id} className={active === id ? 'nav-item active' : 'nav-item'} onClick={() => onChange(id)}><span className="nav-icon"><Icon name={icon} /></span>{label}</button>)}</nav>
+      <nav aria-label="Workspace navigation">{nav.map(([id, label, icon]) => <button key={id} type="button" title={label} aria-label={label} aria-current={active === id ? 'page' : undefined} className={active === id ? 'nav-item active' : 'nav-item'} onClick={() => onChange(id)}><span className="nav-icon"><Icon name={icon} /></span><span className="nav-label">{label}</span></button>)}</nav>
       <div className="sidebar-bottom">
-        <button className="sidebar-profile" onClick={() => onChange('profile')}><img className="avatar-logo" src="/dealpulse-logo.png" alt="" /><div><strong>{user?.name || 'User'}</strong><span>{user?.role || 'agent'}</span></div></button>
-        <button className="logout-button" onClick={onLogout} title="Sign out"><Icon name="logout" /></button>
+        <button className="sidebar-profile" type="button" onClick={() => onChange('profile')}><img className="avatar-logo" src="/dealpulse-logo.png" alt="" /><div><strong>{user?.name || 'User'}</strong><span>{getRoleLabel(user?.role)}</span></div></button>
+        <button className="logout-button" type="button" onClick={onLogout} title="Sign out" aria-label="Sign out"><Icon name="logout" /></button>
       </div>
     </aside>
   )
@@ -310,7 +322,7 @@ function Dashboard({ onNavigate, active }) {
         <article className="panel chart-panel"><PanelHeader title="Lead activity" subtitle="Daily additions over the last 30 days" /><TrendChart data={analytics.trends || []} /></article>
         <article className="panel"><PanelHeader title="Qualification" subtitle="Actual lead distribution" /><DistributionList data={analytics.byQualification || []} colors={{ Hot: '#bd604d', Warm: '#d9823b', Cold: '#668875' }} /></article>
       </section>
-      <article className="panel recent-panel"><PanelHeader title="Recent leads" subtitle="Latest CRM activity" action="View all" onAction={() => onNavigate('leads')} /><LeadTable leads={leads} onOpen={(lead) => onNavigate('lead-detail', lead)} /></article>
+      <article className="panel recent-panel"><PanelHeader title="Recent leads" subtitle="Latest CRM activity" action="View all" onAction={() => onNavigate('leads')} /><LeadTable leads={leads} onOpen={() => onNavigate('leads')} /></article>
     </div>
   )
 }
@@ -523,8 +535,12 @@ function CustomersPage({ notify, active }) {
   const [form, setForm] = useState({ name: '', phone: '' })
   const [error, setError] = useState('')
   const load = useCallback((signal) => {
+    setLoading(true)
     api(`/customers?limit=100${search ? `&search=${encodeURIComponent(search)}` : ''}`, { signal }).then((response) => { setCustomers(response.data); setError('') }).catch((requestError) => {
-      if (requestError.name !== 'AbortError') setError(requestError.message)
+      if (requestError.name !== 'AbortError') {
+        setCustomers([])
+        setError(requestError.message)
+      }
     }).finally(() => {
       if (!signal?.aborted) setLoading(false)
     })
@@ -535,19 +551,22 @@ function CustomersPage({ notify, active }) {
     load(controller.signal)
     return () => controller.abort()
   }, [active, load])
+  const [saving, setSaving] = useState(false)
   const save = async (event) => {
     event.preventDefault()
+    setSaving(true)
     try {
       await api(editing ? `/customers/${editing._id}` : '/customers', { method: editing ? 'PUT' : 'POST', body: JSON.stringify(form) })
       notify(editing ? 'Customer updated' : 'Customer created')
       setShowForm(false); setEditing(null); setForm({ name: '', phone: '' }); load()
     } catch (requestError) { setError(requestError.message) }
+    finally { setSaving(false) }
   }
   const remove = async (id) => {
     if (!window.confirm('Delete this customer?')) return
     try { await api(`/customers/${id}`, { method: 'DELETE' }); notify('Customer deleted'); load() } catch (requestError) { setError(requestError.message) }
   }
-  return <div className="page"><PageHeader eyebrow="CONTACTS" title="Customers" action="Add customer" onAction={() => { setEditing(null); setForm({ name: '', phone: '' }); setShowForm(true) }} /><article className="panel"><div className="lead-toolbar"><label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers..." /></label><span>{customers.length} customers</span></div>{error && <div className="inline-error">{error}</div>}{loading && customers.length === 0 ? <LoadingState label="Loading customers" /> : <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Linked lead</th><th>Updated</th><th>Actions</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer._id}><td><div className="lead-name"><span className="mini-avatar">{customer.name?.charAt(0) || '?'}</span><div><strong>{customer.name || 'Unnamed customer'}</strong></div></div></td><td>{customer.phone}</td><td>{customer.lead?.name || '-'}</td><td>{new Date(customer.updatedAt).toLocaleDateString()}</td><td><div className="row-actions"><button onClick={() => { setEditing(customer); setForm({ name: customer.name || '', phone: customer.phone || '' }); setShowForm(true) }}>Edit</button><button className="danger" onClick={() => remove(customer._id)}>×</button></div></td></tr>)}</tbody></table>{customers.length === 0 && <div className="empty-state"><strong>No customers found</strong><p>Add a customer or try another search.</p></div>}</div>}</article>{showForm && <Modal title={editing ? 'Edit customer' : 'Add customer'} onClose={() => setShowForm(false)}><form onSubmit={save} className="form-grid"><label>Full name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Phone<input required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>{error && <div className="inline-error full-field">{error}</div>}<div className="modal-actions full-field"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" type="submit">Save customer</button></div></form></Modal>}</div>
+  return <div className="page"><PageHeader eyebrow="CONTACTS" title="Customers" action="Add customer" onAction={() => { setEditing(null); setForm({ name: '', phone: '' }); setError(''); setShowForm(true) }} /><article className="panel"><div className="lead-toolbar"><label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customers..." /></label><span>{customers.length} customers</span></div>{error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={() => load()}>Retry</button></div>}{loading && customers.length === 0 ? <LoadingState label="Loading customers" /> : <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Linked lead</th><th>Updated</th><th>Actions</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer._id}><td><div className="lead-name"><span className="mini-avatar">{customer.name?.charAt(0) || '?'}</span><div><strong>{customer.name || 'Unnamed customer'}</strong></div></div></td><td>{customer.phone}</td><td>{customer.lead?.name || '-'}</td><td>{new Date(customer.updatedAt).toLocaleDateString()}</td><td><div className="row-actions"><button type="button" onClick={() => { setEditing(customer); setForm({ name: customer.name || '', phone: customer.phone || '' }); setError(''); setShowForm(true) }}>Edit</button><button type="button" className="danger" onClick={() => remove(customer._id)}>×</button></div></td></tr>)}</tbody></table>{customers.length === 0 && <div className="empty-state"><strong>No customers found</strong><p>Add a customer or try another search.</p></div>}</div>}</article>{showForm && <Modal title={editing ? 'Edit customer' : 'Add customer'} onClose={() => setShowForm(false)}><form onSubmit={save} className="form-grid"><label>Full name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Phone<input required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>{error && <div className="inline-error full-field" role="alert">{error}</div>}<div className="modal-actions full-field"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save customer'}</button></div></form></Modal>}</div>
 }
 
 function ConversationsPage({ notify, active }) {
@@ -1186,13 +1205,18 @@ function TeamPage({ user, notify, active }) {
   const [data, setData] = useState({ members: [], invitations: [] })
   const [company, setCompany] = useState(null)
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)
-  const [invite, setInvite] = useState({ email: '', role: 'sales_executive' })
+  const [invite, setInvite] = useState({ email: '', role: 'sales_executive', managerId: '' })
   const canManage = ['admin', 'company_admin'].includes(user?.role)
+  const managers = data.members.filter((member) =>
+    ['manager', 'sales_manager'].includes(member.role) && member.active !== false
+  )
 
   const load = useCallback(() => {
     if (!active) return
+    setLoading(true)
     Promise.all([api('/team'), api('/team/company')])
       .then(([team, companyResponse]) => {
         setData(team.data)
@@ -1200,6 +1224,7 @@ function TeamPage({ user, notify, active }) {
         setError('')
       })
       .catch((requestError) => setError(requestError.message))
+      .finally(() => setLoading(false))
   }, [active])
   useEffect(() => { load() }, [load])
 
@@ -1207,16 +1232,16 @@ function TeamPage({ user, notify, active }) {
     event.preventDefault()
     setBusy(true)
     try {
-      await api('/team/invitations', { method: 'POST', body: JSON.stringify(invite) })
-      notify(invite.email.includes('@') ? 'Invitation created' : 'Employee invited')
+      const response = await api('/team/invitations', { method: 'POST', body: JSON.stringify(invite) })
+      notify(response.message || 'Invitation created')
       setInviteOpen(false)
-      setInvite({ email: '', role: 'sales_executive' })
+      setInvite({ email: '', role: 'sales_executive', managerId: '' })
       load()
     } catch (requestError) { setError(requestError.message) }
     finally { setBusy(false) }
   }
   const resend = async (id) => {
-    try { await api(`/team/invitations/${id}/resend`, { method: 'POST' }); notify('Invitation resent'); load() }
+    try { const response = await api(`/team/invitations/${id}/resend`, { method: 'POST' }); notify(response.message || 'Invitation updated'); load() }
     catch (requestError) { setError(requestError.message) }
   }
   const revoke = async (id) => {
@@ -1231,34 +1256,42 @@ function TeamPage({ user, notify, active }) {
   return (
     <div className="page">
       <PageHeader eyebrow={company?.name || 'Workspace'} title="Team Management" action="Invite employee" onAction={() => setInviteOpen(true)} />
-      {error && <div className="inline-error" role="alert">{error}</div>}
+      {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
       <section className="panel team-panel">
         <PanelHeader title="Team members" subtitle={`${data.members.length} employee${data.members.length === 1 ? '' : 's'}`} />
-        <div className="team-list">
+        {loading ? <LoadingState label="Loading team members" /> : data.members.length === 0
+          ? <div className="empty-state"><strong>No team members yet</strong><p>Invite a teammate to this workspace.</p></div>
+          : <div className="team-list">
           {data.members.map((member) => (
             <article className="team-row" key={member._id}>
               <div className="team-avatar">{(member.name || member.email || '?').slice(0, 1).toUpperCase()}</div>
-              <div className="team-member"><strong>{member.name}</strong><span>{member.email}</span></div>
-              <select aria-label={`Role for ${member.name}`} value={member.role} onChange={(event) => updateMember(member._id, { role: event.target.value })}>
+              <div className="team-member"><strong>{member.name}</strong><span>{member.email}{member.managerId ? ` · Reports to ${data.members.find((manager) => String(manager._id) === String(member.managerId))?.name || 'Manager'}` : ''}</span></div>
+              <select aria-label={`Role for ${member.name}`} value={member.role} disabled={String(member._id) === String(user.id)} onChange={(event) => updateMember(member._id, { role: event.target.value })}>
                 <option value="admin">Company Admin</option>
                 <option value="manager">Sales Manager</option>
                 <option value="agent">Sales Executive</option>
               </select>
-              <button className={member.active === false ? 'secondary-button' : 'danger-button'} type="button" onClick={() => updateMember(member._id, { active: member.active === false })}>
+              <select aria-label={`Manager for ${member.name}`} value={member.managerId || ''} disabled={String(member._id) === String(user.id)} onChange={(event) => updateMember(member._id, { managerId: event.target.value || null })}>
+                <option value="">No manager</option>
+                {managers.filter((manager) => String(manager._id) !== String(member._id)).map((manager) => <option key={manager._id} value={manager._id}>{manager.name || manager.email}</option>)}
+              </select>
+              <button className={member.active === false ? 'secondary-button' : 'danger-button'} type="button" disabled={String(member._id) === String(user.id)} onClick={() => updateMember(member._id, { active: member.active === false })}>
                 {member.active === false ? 'Activate' : 'Deactivate'}
               </button>
             </article>
           ))}
-        </div>
+          </div>}
       </section>
       <section className="panel team-panel">
         <PanelHeader title="Pending invitations" subtitle={`${data.invitations.length} pending`} />
-        {data.invitations.length === 0
+        {loading
+          ? <LoadingState label="Loading pending invitations" />
+          : data.invitations.length === 0
           ? <div className="empty-state"><strong>No pending invitations</strong><p>Invite an employee to expand your workspace.</p></div>
           : <div className="team-list">{data.invitations.map((invitation) => (
               <article className="team-row" key={invitation._id}>
                 <div className="team-avatar">✉</div>
-                <div className="team-member"><strong>{invitation.email}</strong><span>{invitation.role}</span></div>
+                <div className="team-member"><strong>{invitation.email}</strong><span>{getRoleLabel(invitation.role)}</span></div>
                 <button className="secondary-button" type="button" onClick={() => resend(invitation._id)}>Resend</button>
                 <button className="danger-button" type="button" onClick={() => revoke(invitation._id)}>Revoke</button>
               </article>
@@ -1268,7 +1301,8 @@ function TeamPage({ user, notify, active }) {
         <form className="modal-card" onSubmit={submitInvite}>
           <PanelHeader title="Invite employee" subtitle="Add a teammate to this workspace" />
           <label className="login-field">Email address<input type="email" required value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} placeholder="employee@company.com" /></label>
-          <label className="login-field">Role<select value={invite.role} onChange={(event) => setInvite({ ...invite, role: event.target.value })}><option value="sales_executive">Sales Executive</option><option value="sales_manager">Sales Manager</option><option value="company_admin">Company Admin</option></select></label>
+          <label className="login-field">Role<select value={invite.role} onChange={(event) => setInvite({ ...invite, role: event.target.value, managerId: event.target.value === 'company_admin' ? '' : invite.managerId })}><option value="sales_executive">Sales Executive</option><option value="sales_manager">Sales Manager</option><option value="company_admin">Company Admin</option></select></label>
+          {invite.role !== 'company_admin' && <label className="login-field">Reports to<select value={invite.managerId} onChange={(event) => setInvite({ ...invite, managerId: event.target.value })}><option value="">No manager</option>{managers.map((manager) => <option key={manager._id} value={manager._id}>{manager.name || manager.email}</option>)}</select></label>}
           <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setInviteOpen(false)}>Cancel</button><button type="submit" className="primary-button" disabled={busy}>{busy ? 'Creating...' : 'Send invitation'}</button></div>
         </form>
       </div>}
@@ -1279,9 +1313,17 @@ function TeamPage({ user, notify, active }) {
 function SettingsPage({ user, notify, active }) {
   const [profile, setProfile] = useState({ name: user?.name || '' })
   const [company, setCompany] = useState({ name: '' })
+  const [companyLoading, setCompanyLoading] = useState(false)
+  const [companySaving, setCompanySaving] = useState(false)
+  const [companyError, setCompanyError] = useState('')
+  const [companyReload, setCompanyReload] = useState(0)
   const [sessions, setSessions] = useState([])
+  const [sessionsLoading, setSessionsLoading] = useState(true)
   const [sessionError, setSessionError] = useState('')
+  const [sessionReload, setSessionReload] = useState(0)
   const [telegramIntegrations, setTelegramIntegrations] = useState([])
+  const [telegramLoading, setTelegramLoading] = useState(true)
+  const [telegramReload, setTelegramReload] = useState(0)
   const [telegramToken, setTelegramToken] = useState('')
   const [telegramError, setTelegramError] = useState('')
   const [telegramBusy, setTelegramBusy] = useState(false)
@@ -1298,6 +1340,7 @@ function SettingsPage({ user, notify, active }) {
       .catch((requestError) => {
         if (!cancelled) setWhatsappStatusError(requestError.message)
       })
+    setSessionsLoading(true)
     api('/auth/sessions')
       .then((response) => {
         if (!cancelled) { setSessions(response.data); setSessionError('') }
@@ -1305,10 +1348,23 @@ function SettingsPage({ user, notify, active }) {
       .catch((requestError) => {
         if (!cancelled) setSessionError(requestError.message)
       })
+      .finally(() => {
+        if (!cancelled) setSessionsLoading(false)
+      })
     if (['admin', 'company_admin'].includes(user?.role)) {
+      setCompanyLoading(true)
+      setCompanyError('')
       api('/team/company')
-        .then((response) => setCompany({ name: response.data.name || '' }))
-        .catch(() => {})
+        .then((response) => {
+          if (!cancelled) setCompany({ name: response.data.name || '' })
+        })
+        .catch((requestError) => {
+          if (!cancelled) setCompanyError(requestError.message)
+        })
+        .finally(() => {
+          if (!cancelled) setCompanyLoading(false)
+        })
+      setTelegramLoading(true)
       api('/telegram/integrations')
         .then((response) => {
           if (!cancelled) { setTelegramIntegrations(response.data); setTelegramError('') }
@@ -1316,19 +1372,24 @@ function SettingsPage({ user, notify, active }) {
         .catch((requestError) => {
           if (!cancelled) setTelegramError(requestError.message)
         })
+        .finally(() => {
+          if (!cancelled) setTelegramLoading(false)
+        })
     }
     return () => { cancelled = true }
-  }, [active, user?.role])
+  }, [active, user?.role, companyReload, sessionReload, telegramReload])
   const submitProfile = async (event) => {
     event.preventDefault()
     try { const response = await api('/auth/me', { method: 'PUT', body: JSON.stringify(profile) }); const updated = { ...user, name: response.data.name }; saveAuthUser(updated); notify('Profile updated'); window.location.reload() } catch (requestError) { setError(requestError.message) }
   }
   const submitCompany = async (event) => {
     event.preventDefault()
+    setCompanySaving(true)
     try {
       await api('/team/company', { method: 'PUT', body: JSON.stringify(company) })
       notify('Company settings updated')
     } catch (requestError) { setError(requestError.message) }
+    finally { setCompanySaving(false) }
   }
   const submitTelegramIntegration = async (event) => {
     event.preventDefault()
@@ -1411,11 +1472,13 @@ function SettingsPage({ user, notify, active }) {
         </article>
         {['admin', 'company_admin'].includes(user?.role) && <article className="panel settings-card">
           <PanelHeader title="Company" subtitle="Workspace identity" />
-          <form className="settings-form" onSubmit={submitCompany}>
-            <label>Company name<input value={company.name} onChange={(event) => setCompany({ name: event.target.value })} /></label>
-            {error && <div className="inline-error">{error}</div>}
-            <button className="primary-button" type="submit">Save company</button>
-          </form>
+          {companyError
+            ? <div className="integration-status-error" role="alert">{companyError}<button type="button" className="secondary-button" onClick={() => setCompanyReload((value) => value + 1)}>Retry</button></div>
+            : <form className="settings-form" onSubmit={submitCompany}>
+              <label>Company name<input required value={company.name} disabled={companyLoading} onChange={(event) => setCompany({ name: event.target.value })} /></label>
+              {error && <div className="inline-error" role="alert">{error}</div>}
+              <button className="primary-button" type="submit" disabled={companyLoading || companySaving}>{companySaving ? 'Saving...' : 'Save company'}</button>
+            </form>}
         </article>}
         <article className="panel settings-card">
           <PanelHeader title="WhatsApp integration" subtitle="Backend configuration; secret values are never exposed" />
@@ -1456,10 +1519,13 @@ function SettingsPage({ user, notify, active }) {
                 />
               </label>
               <p className="integration-notice">The backend encrypts the token and configures a verified HTTPS webhook. It is not shown again.</p>
-              {telegramError && <div className="integration-status-error" role="alert">{telegramError}</div>}
+              {telegramError && <div className="integration-status-error" role="alert">{telegramError}<button type="button" className="secondary-button" onClick={() => setTelegramReload((value) => value + 1)}>Retry</button></div>}
               <button className="primary-button" type="submit" disabled={telegramBusy}>{telegramBusy ? 'Connecting...' : 'Connect Telegram bot'}</button>
             </form>
-            <div className="team-list">
+            {telegramError && <div className="integration-status-error" role="alert">{telegramError}</div>}
+            {telegramLoading
+              ? <LoadingState label="Loading Telegram integrations" />
+              : <div className="team-list">
               {telegramIntegrations.map((integration) => (
                 <article className="team-row" key={integration._id}>
                   <div className={`status-dot ${integration.status === 'active' ? 'ready' : 'not-ready'}`} />
@@ -1471,14 +1537,16 @@ function SettingsPage({ user, notify, active }) {
                   <button className="danger-button" type="button" disabled={telegramBusy} onClick={() => removeTelegramIntegration(integration._id)}>Disconnect</button>
                 </article>
               ))}
-              {telegramIntegrations.length === 0 && !telegramError && <p className="integration-status-error">No Telegram bots are connected.</p>}
-            </div>
+              {telegramIntegrations.length === 0 && <p className="integration-status-error">No Telegram bots are connected.</p>}
+              </div>}
           </> : <p className="integration-status-error">Only Company Admins can configure messaging providers.</p>}
         </article>
         <article className="panel settings-card">
           <PanelHeader title="Active sessions" subtitle="Review and revoke access on individual devices" />
-          {sessionError && <div className="integration-status-error" role="alert">{sessionError}</div>}
-          <div className="team-list">
+          {sessionError && <div className="integration-status-error" role="alert">{sessionError}<button type="button" className="secondary-button" onClick={() => setSessionReload((value) => value + 1)}>Retry</button></div>}
+          {sessionsLoading
+            ? <LoadingState label="Loading active sessions" />
+            : <div className="team-list">
             {sessions.map((session) => (
               <article className="team-row session-row" key={session._id}>
                 <div className="team-member">
@@ -1491,7 +1559,7 @@ function SettingsPage({ user, notify, active }) {
               </article>
             ))}
             {sessions.length === 0 && !sessionError && <p className="integration-status-error">No active device sessions.</p>}
-          </div>
+            </div>}
           {sessions.length > 0 && <button className="danger-button session-revoke-all" type="button" onClick={revokeAllSessions}>Sign out all devices</button>}
         </article>
       </section>
@@ -1507,12 +1575,15 @@ function SuperAdminDashboard({ user, onLogout }) {
   const [overview, setOverview] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true)
+    setError('')
     api('/platform/overview')
       .then((response) => setOverview(response.data))
       .catch((requestError) => setError(requestError.message))
       .finally(() => setLoading(false))
   }, [])
+  useEffect(() => { load() }, [load])
   return (
     <div className="platform-shell">
       <header className="platform-header">
@@ -1520,7 +1591,7 @@ function SuperAdminDashboard({ user, onLogout }) {
         <div className="platform-user"><span>{user.name}</span><button className="secondary-button" onClick={onLogout}>Sign out</button></div>
       </header>
       <main className="platform-content">
-        {error && <div className="inline-error" role="alert">{error}</div>}
+        {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
         {loading ? <LoadingState label="Loading platform overview" /> : overview && <>
           <section className="stats-grid">
             <StatCard label="Companies" value={overview.totals.companies} tone="purple" />
@@ -1541,6 +1612,7 @@ function SuperAdminDashboard({ user, onLogout }) {
                 </tr>)}</tbody>
               </table>
             </div>
+            {overview.companies.length === 0 && <div className="empty-state"><strong>No company workspaces yet</strong><p>Registered workspaces will appear here.</p></div>}
           </section>
         </>}
       </main>

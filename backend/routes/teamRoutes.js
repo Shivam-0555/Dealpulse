@@ -58,7 +58,7 @@ router.get("/", requireAuth, requireRole("company_admin"), async (req, res) => {
       status: "pending",
       expiresAt: { $gt: new Date() },
     })
-      .select("_id email role expiresAt invitedBy createdAt")
+      .select("_id email role managerId expiresAt invitedBy createdAt")
       .sort({ createdAt: -1 }),
   ]);
   res.status(200).json({ success: true, data: { members, invitations } });

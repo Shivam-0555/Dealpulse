@@ -259,6 +259,9 @@ test("real MongoDB isolates two companies and enforces cross-company access", as
   const analyticsB = await http("/api/analytics/dashboard", tokenB);
   assert.equal(analyticsA.body.data.totalLeads, 1);
   assert.equal(analyticsB.body.data.totalLeads, 1);
+  assert.equal(analyticsA.body.data.byStatus.find((item) => item._id === "New")?.count, 1);
+  assert.equal(analyticsA.body.data.bySource.find((item) => item._id === "Referral")?.count, 1);
+  assert.equal(analyticsA.body.data.trends.reduce((total, item) => total + item.count, 0), 1);
   assert.equal(analyticsA.body.data.upcomingFollowUps, 0);
   assert.equal(analyticsB.body.data.upcomingFollowUps, 1);
 
@@ -479,6 +482,8 @@ test("real MongoDB enforces recursive manager and employee assignment boundaries
     const managerAnalytics = await http("/api/analytics/dashboard", rootToken);
     assert.equal(managerAnalytics.body.data.totalLeads, 1);
     assert.equal(managerAnalytics.body.data.upcomingFollowUps, 1);
+    assert.equal(managerAnalytics.body.data.byStatus.find((item) => item._id === "New")?.count, 1);
+    assert.equal(managerAnalytics.body.data.trends.reduce((total, item) => total + item.count, 0), 1);
 
     const visibleCustomers = await http("/api/customers", rootToken);
     assert.equal(visibleCustomers.body.data.some((item) => String(item._id) === String(employeeCustomer._id)), true);

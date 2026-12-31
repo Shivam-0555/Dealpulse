@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const mongoose = require("mongoose");
 const Lead = require("../models/Lead");
 const FollowUp = require("../models/FollowUp");
 const { AppError } = require("../middleware/errorHandler");
@@ -61,6 +62,21 @@ router.get("/dashboard", async (req, res) => {
   const now = new Date();
   const tenantMatch = await visibleLeadFilter(req);
   const visibleLeadIds = await getVisibleLeadIds(req);
+  const aggregateTenantMatch = { ...tenantMatch };
+  if (typeof aggregateTenantMatch.companyId === "string" &&
+      mongoose.isValidObjectId(aggregateTenantMatch.companyId)) {
+    aggregateTenantMatch.companyId = new mongoose.Types.ObjectId(aggregateTenantMatch.companyId);
+  }
+  if (Array.isArray(aggregateTenantMatch.assignedTo?.$in)) {
+    aggregateTenantMatch.assignedTo = {
+      ...aggregateTenantMatch.assignedTo,
+      $in: aggregateTenantMatch.assignedTo.$in.map((userId) =>
+        typeof userId === "string" && mongoose.isValidObjectId(userId)
+          ? new mongoose.Types.ObjectId(userId)
+          : userId
+      ),
+    };
+  }
   const followUpScope = {
     ...(req.user?.companyId ? { companyId: req.user.companyId } : {}),
     ...(req.user?.companyId && normalizeRole(req.user.role) !== "company_admin"
@@ -84,7 +100,7 @@ router.get("/dashboard", async (req, res) => {
   });
   const scopedAggregate = (stages) =>
     Lead.aggregate([
-      ...((Object.keys(tenantMatch).length || rangeMatch) ? [{ $match: { ...tenantMatch, ...(rangeMatch || {}) } }] : []),
+      ...((Object.keys(aggregateTenantMatch).length || rangeMatch) ? [{ $match: { ...aggregateTenantMatch, ...(rangeMatch || {}) } }] : []),
       ...stages,
     ]);
   const trendStart = dateRange ? dateRange.start : thirtyDaysAgo;
@@ -126,7 +142,7 @@ router.get("/dashboard", async (req, res) => {
       },
     ]),
     Lead.aggregate([
-      { $match: { ...tenantMatch, createdAt: { $gte: trendStart, $lt: trendEnd } } },
+      { $match: { ...aggregateTenantMatch, createdAt: { $gte: trendStart, $lt: trendEnd } } },
       {
         $group: {
           _id: {

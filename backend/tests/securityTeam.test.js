@@ -10,6 +10,7 @@ process.env.AUTH_RATE_LIMIT_MAX = "100";
 const User = require("../models/User");
 const Invitation = require("../models/Invitation");
 const Company = require("../models/Company");
+const emailService = require("../services/emailService");
 const app = require("../app");
 
 let server;
@@ -99,6 +100,35 @@ test("password reset rejects missing and expired tokens", async () => {
     assert.equal(expired.status, 400);
   } finally {
     User.findOne = originalFindOne;
+  }
+});
+
+test("forgot password keeps responses private and does not claim email delivery", async () => {
+  const originalFindOne = User.findOne;
+  const originalSendEmail = emailService.sendEmail;
+  const user = {
+    passwordResetHash: null,
+    passwordResetExpires: null,
+    save: async () => {},
+  };
+  User.findOne = () => ({ select: async () => user });
+  emailService.sendEmail = async () => ({ delivered: false, reason: "Email delivery is not configured" });
+
+  try {
+    const response = await request("/api/auth/forgot-password", null, {
+      method: "POST",
+      body: JSON.stringify({ email: "known@example.com" }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(
+      response.body.message,
+      "If an account exists, password reset instructions are emailed only when email delivery is configured"
+    );
+    assert.ok(user.passwordResetHash);
+    assert.ok(user.passwordResetExpires instanceof Date);
+  } finally {
+    User.findOne = originalFindOne;
+    emailService.sendEmail = originalSendEmail;
   }
 });
 

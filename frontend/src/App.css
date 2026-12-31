@@ -686,10 +686,15 @@ tbody tr:last-child td { border-bottom: 0; }
 
 @media (max-width: 700px) {
   .app-shell { display: block; }
-  .sidebar { position: fixed; z-index: 20; bottom: 0; top: auto; width: 100%; height: 64px; padding: 7px 8px; border-right: 0; border-top: 1px solid var(--border); }
-  .brand, .sidebar-bottom { display: none; }
-  .sidebar nav { height: 100%; margin: 0; display: grid; grid-template-columns: repeat(7,1fr); gap: 2px; }
-  .nav-item { height: 50px; font-size: 0; }
+  .sidebar { position: fixed; z-index: 20; bottom: 0; top: auto; width: 100%; height: 64px; padding: 7px 8px; flex-direction: row; align-items: center; border-right: 0; border-top: 1px solid var(--border); }
+  .brand { display: none; }
+  .sidebar nav { height: 100%; min-width: 0; flex: 1; margin: 0; flex-direction: row; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  .sidebar nav::-webkit-scrollbar { display: none; }
+  .nav-item { flex: 0 0 36px; height: 46px; justify-content: center; padding: 0; font-size: 0; }
+  .nav-label { display: none; }
+  .sidebar-bottom { position: static; display: flex; flex: none; margin: 0 0 0 4px; padding: 0; border: 0; }
+  .sidebar-profile { display: none; }
+  .logout-button { position: static; right: auto; bottom: auto; flex: none; }
   .main-content { padding-bottom: 64px; }
   .page { padding: 24px 16px 40px; }
   .dashboard-hero { min-height: 0; padding: 20px; margin-bottom: 14px; border-radius: 14px; }
@@ -746,4 +751,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .login-form-heading h2 { font-size: 28px; }
   .login-side-footer { margin-top: 17px; }
   .table-wrap table { min-width: 700px; }
+}
+@media (max-width: 360px) {
+  .nav-item { flex-basis: 32px; }
 }

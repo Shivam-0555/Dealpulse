@@ -303,7 +303,7 @@ router.post("/forgot-password", async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: "If an account exists for that email, password reset instructions have been sent",
+      message: "If an account exists, password reset instructions are emailed only when email delivery is configured",
     });
   });
 
