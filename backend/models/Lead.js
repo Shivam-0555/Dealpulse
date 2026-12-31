@@ -33,6 +33,13 @@ const aiInsightsSchema = new mongoose.Schema(
 
 const leadSchema = new mongoose.Schema(
   {
+    companyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Company",
+      required: false,
+      default: null,
+      index: true,
+    },
     name: {
       type: String,
       required: true,
@@ -118,6 +125,7 @@ const leadSchema = new mongoose.Schema(
 leadSchema.index({ status: 1, createdAt: -1 });
 leadSchema.index({ source: 1, createdAt: -1 });
 leadSchema.index({ score: -1, createdAt: -1 });
+leadSchema.index({ companyId: 1, createdAt: -1 });
 leadSchema.index({ name: "text", email: "text", phone: "text", company: "text" });
 
 module.exports =

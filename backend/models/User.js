@@ -13,7 +13,21 @@ const userSchema = new mongoose.Schema(
       match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
     },
     passwordHash: { type: String, required: true, select: false },
-    role: { type: String, enum: ["admin", "manager", "agent"], default: "agent" },
+    role: {
+      type: String,
+      enum: ["admin", "manager", "agent", "company_admin", "sales_manager", "sales_executive"],
+      default: "agent",
+    },
+    active: { type: Boolean, default: true, index: true },
+    sessionVersion: { type: Number, default: 0 },
+    passwordResetHash: { type: String, select: false, default: null },
+    passwordResetExpires: { type: Date, select: false, default: null },
+    companyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Company",
+      default: null,
+      index: true,
+    },
   },
   { timestamps: true }
 );

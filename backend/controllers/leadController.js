@@ -30,8 +30,13 @@ const validateLeadInput = (body, partial = false) => {
   }
 };
 
-const requireLead = async (id) => {
-  const lead = await Lead.findById(id);
+const tenantFilter = (req, filter = {}) =>
+  req.user?.companyId ? { ...filter, companyId: req.user.companyId } : filter;
+
+const requireLead = async (req, id) => {
+  const lead = req.user?.companyId
+    ? await Lead.findOne(tenantFilter(req, { _id: id }))
+    : await Lead.findById(id);
   if (!lead) {
     throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
   }
@@ -65,7 +70,10 @@ const persistLeadAnalysis = (lead, result) => {
 // 1. CREATE LEAD
 exports.createLead = async (req, res) => {
   validateLeadInput(req.body);
-  const lead = await Lead.create(req.body);
+  const lead = await Lead.create({
+    ...req.body,
+    companyId: req.user?.companyId || undefined,
+  });
 
   res.status(201).json({
     success: true,
@@ -79,7 +87,7 @@ exports.getAllLeads = async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
   const skip = (page - 1) * limit;
-  const filter = {};
+  const filter = tenantFilter(req);
 
   if (req.query.status) {
     filter.status = req.query.status;
@@ -138,7 +146,7 @@ exports.getAllLeads = async (req, res) => {
 
 // 3. GET SINGLE LEAD
 exports.getLeadById = async (req, res) => {
-  const lead = await requireLead(req.params.id);
+  const lead = await requireLead(req, req.params.id);
   res.status(200).json({
     success: true,
     data: lead,
@@ -148,10 +156,16 @@ exports.getLeadById = async (req, res) => {
 // 4. UPDATE LEAD
 exports.updateLead = async (req, res) => {
   validateLeadInput(req.body, true);
-  const lead = await Lead.findByIdAndUpdate(req.params.id, req.body, {
-    returnDocument: "after",
-    runValidators: true,
-  });
+  const lead = req.user?.companyId
+    ? await Lead.findOneAndUpdate(
+        tenantFilter(req, { _id: req.params.id }),
+        { ...req.body, companyId: req.user.companyId },
+        { returnDocument: "after", runValidators: true }
+      )
+    : await Lead.findByIdAndUpdate(req.params.id, req.body, {
+        returnDocument: "after",
+        runValidators: true,
+      });
 
   if (!lead) {
     throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
@@ -166,7 +180,9 @@ exports.updateLead = async (req, res) => {
 
 // 5. DELETE LEAD
 exports.deleteLead = async (req, res) => {
-  const lead = await Lead.findByIdAndDelete(req.params.id);
+  const lead = req.user?.companyId
+    ? await Lead.findOneAndDelete(tenantFilter(req, { _id: req.params.id }))
+    : await Lead.findByIdAndDelete(req.params.id);
   if (!lead) {
     throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
   }
@@ -178,7 +194,7 @@ exports.deleteLead = async (req, res) => {
 };
 
 exports.scoreLead = async (req, res) => {
-  const lead = await requireLead(req.params.id);
+  const lead = await requireLead(req, req.params.id);
   const requestedProvider = req.body?.provider || process.env.AI_PROVIDER || "heuristic";
   if (!["heuristic", "kipps", "openai", "ollama"].includes(requestedProvider)) {
     throw new AppError(
@@ -211,7 +227,7 @@ exports.qualifyLead = async (req, res) => {
 };
 
 exports.getLeadIntelligence = async (req, res) => {
-  const lead = await requireLead(req.params.id);
+  const lead = await requireLead(req, req.params.id);
   const result = await scoreLead(lead);
   persistLeadAnalysis(lead, result);
   await lead.save();

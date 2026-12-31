@@ -57,6 +57,9 @@ const parseDateRange = (query) => {
 
 router.get("/dashboard", async (req, res) => {
   const now = new Date();
+  const tenantMatch = req.user?.companyId
+    ? { companyId: req.user.companyId }
+    : {};
   const todayStart = new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
   );
@@ -68,11 +71,15 @@ router.get("/dashboard", async (req, res) => {
     ? { createdAt: { $gte: dateRange.start, $lt: dateRange.endExclusive } }
     : null;
   const scopedFilter = (filter = {}) => ({
+    ...tenantMatch,
     ...(rangeMatch || {}),
     ...filter,
   });
   const scopedAggregate = (stages) =>
-    Lead.aggregate(rangeMatch ? [{ $match: rangeMatch }, ...stages] : stages);
+    Lead.aggregate([
+      ...((Object.keys(tenantMatch).length || rangeMatch) ? [{ $match: { ...tenantMatch, ...(rangeMatch || {}) } }] : []),
+      ...stages,
+    ]);
   const trendStart = dateRange ? dateRange.start : thirtyDaysAgo;
   const trendEnd = dateRange ? dateRange.endExclusive : tomorrow;
   const trendDays = dateRange ? dateRange.dayCount : 30;
@@ -91,11 +98,11 @@ router.get("/dashboard", async (req, res) => {
     trends,
   ] = await Promise.all([
     Lead.countDocuments(scopedFilter()),
-    Lead.countDocuments({ createdAt: { $gte: thirtyDaysAgo, $lt: tomorrow } }),
+    Lead.countDocuments({ ...tenantMatch, createdAt: { $gte: thirtyDaysAgo, $lt: tomorrow } }),
     Lead.countDocuments(scopedFilter({ status: "Converted" })),
     Lead.countDocuments(scopedFilter({ status: "Qualified" })),
-    FollowUp.countDocuments({ status: "Pending", dueAt: { $gte: now } }),
-    FollowUp.countDocuments({ status: "Pending", dueAt: { $lt: now } }),
+    FollowUp.countDocuments({ ...tenantMatch, status: "Pending", dueAt: { $gte: now } }),
+    FollowUp.countDocuments({ ...tenantMatch, status: "Pending", dueAt: { $lt: now } }),
     scopedAggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
     scopedAggregate([{ $group: { _id: "$source", count: { $sum: 1 } } }]),
     scopedAggregate([
@@ -112,7 +119,7 @@ router.get("/dashboard", async (req, res) => {
       },
     ]),
     Lead.aggregate([
-      { $match: { createdAt: { $gte: trendStart, $lt: trendEnd } } },
+      { $match: { ...tenantMatch, createdAt: { $gte: trendStart, $lt: trendEnd } } },
       {
         $group: {
           _id: {

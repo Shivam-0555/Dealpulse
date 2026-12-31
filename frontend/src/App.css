@@ -12,6 +12,109 @@
   --danger: #b94f45;
 }
 
+.login-success {
+  padding: 11px 12px;
+  border: 1px solid #c9dbc9;
+  border-radius: 8px;
+  background: #f4faf4;
+  color: #397653;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.team-panel {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+}
+
+.team-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.team-row {
+  min-height: 68px;
+  display: grid;
+  grid-template-columns: 38px minmax(180px, 1fr) 150px auto;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+
+.team-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--lime-soft);
+  color: var(--lime);
+  font-weight: 800;
+}
+
+.team-member {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.team-member strong {
+  font-size: 13px;
+}
+
+.team-member span {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-row select {
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  padding: 0 8px;
+}
+
+.modal-card {
+  width: min(520px, 100%);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 22px;
+  box-shadow: 0 24px 70px rgba(35,51,39,.2);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.danger-button {
+  height: 38px;
+  border: 1px solid #ecc9c4;
+  border-radius: 8px;
+  background: #fff8f6;
+  color: #a34139;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+@media (max-width: 700px) {
+  .team-row {
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+  }
+  .team-row select {
+    grid-column: 2;
+  }
+  .team-row .danger-button,
+  .team-row .secondary-button {
+    grid-column: 3;
+  }
+}
+
 .app-shell {
   min-height: 100vh;
   display: grid;

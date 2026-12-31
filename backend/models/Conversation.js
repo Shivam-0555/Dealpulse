@@ -2,6 +2,12 @@ const mongoose = require("mongoose");
 
 const messageSchema = new mongoose.Schema(
   {
+    companyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Company",
+      default: null,
+      index: true,
+    },
     externalId: { type: String, trim: true, default: "" },
     direction: {
       type: String,
@@ -44,6 +50,7 @@ const conversationSchema = new mongoose.Schema(
 conversationSchema.index({ customer: 1, updatedAt: -1 });
 conversationSchema.index({ lead: 1, updatedAt: -1 });
 conversationSchema.index({ status: 1, updatedAt: -1 });
+conversationSchema.index({ companyId: 1, updatedAt: -1 });
 
 module.exports =
   mongoose.models.Conversation ||

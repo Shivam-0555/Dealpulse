@@ -68,18 +68,40 @@ const Icon = ({ name }) => {
 }
 
 function Login({ onAuthenticated, sessionMessage }) {
-  const [mode, setMode] = useState('login')
-  const [form, setForm] = useState({ name: '', email: '', password: '' })
+  const resetToken = new URLSearchParams(window.location.search).get('resetToken')
+  const inviteToken = new URLSearchParams(window.location.search).get('inviteToken')
+  const [mode, setMode] = useState(resetToken ? 'reset' : inviteToken ? 'invite' : 'login')
+  const [form, setForm] = useState({ name: '', companyName: '', email: '', password: '' })
   const [error, setError] = useState(sessionMessage || '')
   const [busy, setBusy] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  const [success, setSuccess] = useState('')
   const submit = async (event) => {
     event.preventDefault()
     setBusy(true); setError('')
     try {
-      const response = await api(`/auth/${mode}`, { method: 'POST', body: JSON.stringify(form) })
-      saveAuthSession(response.data.token, response.data.user)
-      onAuthenticated(response.data.user)
+      if (mode === 'forgot') {
+        const response = await api('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email: form.email }) })
+        setError('')
+        setSuccess(response.message)
+        setForm({ ...form, password: '' })
+      } else if (mode === 'reset') {
+        await api('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token: resetToken, password: form.password }) })
+        window.history.replaceState({}, '', window.location.pathname)
+        setMode('login')
+        setForm({ ...form, password: '' })
+        setError('Password reset successfully. Sign in with your new password.')
+      } else if (mode === 'invite') {
+        await api('/team/invitations/accept', { method: 'POST', body: JSON.stringify({ token: inviteToken, name: form.name, password: form.password }) })
+        window.history.replaceState({}, '', window.location.pathname)
+        setMode('login')
+        setForm({ ...form, name: '', password: '' })
+        setError('Invitation accepted. Sign in to your workspace.')
+      } else {
+        const response = await api(`/auth/${mode}`, { method: 'POST', body: JSON.stringify(form) })
+        saveAuthSession(response.data.token, response.data.user)
+        onAuthenticated(response.data.user)
+      }
     } catch (requestError) { setError(requestError.message) }
     finally { setBusy(false) }
   }
@@ -100,24 +122,27 @@ function Login({ onAuthenticated, sessionMessage }) {
       <section className="login-side">
         <form className="login-card" onSubmit={submit}>
           <div className="login-form-heading">
-            <p className="eyebrow">{mode === 'login' ? 'YOUR WORKSPACE' : 'A FRESH START'}</p>
-            <h2>{mode === 'login' ? 'Welcome back.' : "Let's get you set up."}</h2>
-            <p>{mode === 'login' ? 'Pick up right where your team left off.' : 'Create your account and bring your sales work together.'}</p>
+            <p className="eyebrow">{mode === 'login' ? 'YOUR WORKSPACE' : mode === 'forgot' ? 'ACCOUNT RECOVERY' : mode === 'reset' ? 'PASSWORD RESET' : mode === 'invite' ? 'TEAM INVITATION' : 'A FRESH START'}</p>
+            <h2>{mode === 'login' ? 'Welcome back.' : mode === 'forgot' ? 'Reset your password.' : mode === 'reset' ? 'Choose a new password.' : mode === 'invite' ? 'Join your team.' : "Let's get you set up."}</h2>
+            <p>{mode === 'login' ? 'Pick up right where your team left off.' : mode === 'forgot' ? 'Enter your email and we’ll send reset instructions if the account exists.' : mode === 'reset' ? 'Use at least 8 characters for your new password.' : mode === 'invite' ? 'Create your account to accept the workspace invitation.' : 'Create your account and bring your sales work together.'}</p>
           </div>
-          {mode === 'register' && <label className="login-field">Full name<input autoComplete="name" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
-          <label className="login-field">Email address
-<input autoComplete="email" required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
-          <label className="login-field">Password
+          {(mode === 'register' || mode === 'invite') && <label className="login-field">Full name<input autoComplete="name" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
+          {mode === 'register' && <label className="login-field">Company name<input autoComplete="organization" required value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} placeholder="Your company" /></label>}
+          {mode !== 'reset' && <label className="login-field">Email address
+<input autoComplete="email" required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>}
+          {mode !== 'forgot' && <label className="login-field">Password
             <span className="login-password-wrap">
               <input autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required type={showPassword ? 'text' : 'password'} minLength={8} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" />
               <button className="password-toggle" type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button>
             </span>
-          </label>
+          </label>}
           {error && <div className="login-error" role="alert">{error}</div>}
-          <button className="login-submit" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in to Dealpulse' : 'Create your account'}<span aria-hidden="true">→</span></button>
+          {success && <div className="login-success" role="status">{success}</div>}
+          <button className="login-submit" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in to Dealpulse' : mode === 'forgot' ? 'Send reset instructions' : mode === 'reset' ? 'Reset password' : mode === 'invite' ? 'Accept invitation' : 'Create your account'}<span aria-hidden="true">→</span></button>
           <div className="login-switch">
-            <span>{mode === 'login' ? 'New to Dealpulse?' : 'Already have an account?'}</span>
-            <button type="button" className="link-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setShowPassword(false) }}>
+            {mode === 'login' && <button type="button" className="link-button" onClick={() => { setMode('forgot'); setError(''); setSuccess(''); setShowPassword(false) }}>Forgot password?</button>}
+            <span>{mode === 'login' ? 'New to Dealpulse?' : mode === 'forgot' || mode === 'reset' ? 'Remembered your password?' : 'Already have an account?'}</span>
+            <button type="button" className="link-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setSuccess(''); setShowPassword(false) }}>
               {mode === 'login' ? 'Create an account' : 'Sign in'}
             </button>
           </div>
@@ -137,6 +162,7 @@ function Sidebar({ active, onChange, user, onLogout }) {
     ['analytics', 'Analytics', 'chart'],
     ['follow-ups', 'Follow-ups', 'calendar'],
     ['intelligence', 'AI Intelligence', 'spark'],
+    ['team', 'Team Management', 'users'],
   ]
   return (
     <aside className="sidebar">
@@ -1077,8 +1103,103 @@ function AnalyticsPage({ active }) {
   )
 }
 
+function TeamPage({ user, notify, active }) {
+  const [data, setData] = useState({ members: [], invitations: [] })
+  const [company, setCompany] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [inviteOpen, setInviteOpen] = useState(false)
+  const [invite, setInvite] = useState({ email: '', role: 'sales_executive' })
+  const canManage = ['admin', 'company_admin'].includes(user?.role)
+
+  const load = useCallback(() => {
+    if (!active) return
+    Promise.all([api('/team'), api('/team/company')])
+      .then(([team, companyResponse]) => {
+        setData(team.data)
+        setCompany(companyResponse.data)
+        setError('')
+      })
+      .catch((requestError) => setError(requestError.message))
+  }, [active])
+  useEffect(() => { load() }, [load])
+
+  const submitInvite = async (event) => {
+    event.preventDefault()
+    setBusy(true)
+    try {
+      await api('/team/invitations', { method: 'POST', body: JSON.stringify(invite) })
+      notify(invite.email.includes('@') ? 'Invitation created' : 'Employee invited')
+      setInviteOpen(false)
+      setInvite({ email: '', role: 'sales_executive' })
+      load()
+    } catch (requestError) { setError(requestError.message) }
+    finally { setBusy(false) }
+  }
+  const resend = async (id) => {
+    try { await api(`/team/invitations/${id}/resend`, { method: 'POST' }); notify('Invitation resent'); load() }
+    catch (requestError) { setError(requestError.message) }
+  }
+  const revoke = async (id) => {
+    try { await api(`/team/invitations/${id}`, { method: 'DELETE' }); notify('Invitation revoked'); load() }
+    catch (requestError) { setError(requestError.message) }
+  }
+  const updateMember = async (id, updates) => {
+    try { await api(`/team/members/${id}`, { method: 'PUT', body: JSON.stringify(updates) }); notify('Team member updated'); load() }
+    catch (requestError) { setError(requestError.message) }
+  }
+  if (!canManage) return <div className="page"><PageError message="Only Company Admins can manage the team." /></div>
+  return (
+    <div className="page">
+      <PageHeader eyebrow={company?.name || 'Workspace'} title="Team Management" action="Invite employee" onAction={() => setInviteOpen(true)} />
+      {error && <div className="inline-error" role="alert">{error}</div>}
+      <section className="panel team-panel">
+        <PanelHeader title="Team members" subtitle={`${data.members.length} employee${data.members.length === 1 ? '' : 's'}`} />
+        <div className="team-list">
+          {data.members.map((member) => (
+            <article className="team-row" key={member._id}>
+              <div className="team-avatar">{(member.name || member.email || '?').slice(0, 1).toUpperCase()}</div>
+              <div className="team-member"><strong>{member.name}</strong><span>{member.email}</span></div>
+              <select aria-label={`Role for ${member.name}`} value={member.role} onChange={(event) => updateMember(member._id, { role: event.target.value })}>
+                <option value="admin">Company Admin</option>
+                <option value="manager">Sales Manager</option>
+                <option value="agent">Sales Executive</option>
+              </select>
+              <button className={member.active === false ? 'secondary-button' : 'danger-button'} type="button" onClick={() => updateMember(member._id, { active: member.active === false })}>
+                {member.active === false ? 'Activate' : 'Deactivate'}
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
+      <section className="panel team-panel">
+        <PanelHeader title="Pending invitations" subtitle={`${data.invitations.length} pending`} />
+        {data.invitations.length === 0
+          ? <div className="empty-state"><strong>No pending invitations</strong><p>Invite an employee to expand your workspace.</p></div>
+          : <div className="team-list">{data.invitations.map((invitation) => (
+              <article className="team-row" key={invitation._id}>
+                <div className="team-avatar">✉</div>
+                <div className="team-member"><strong>{invitation.email}</strong><span>{invitation.role}</span></div>
+                <button className="secondary-button" type="button" onClick={() => resend(invitation._id)}>Resend</button>
+                <button className="danger-button" type="button" onClick={() => revoke(invitation._id)}>Revoke</button>
+              </article>
+            ))}</div>}
+      </section>
+      {inviteOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setInviteOpen(false)}>
+        <form className="modal-card" onSubmit={submitInvite}>
+          <PanelHeader title="Invite employee" subtitle="Add a teammate to this workspace" />
+          <label className="login-field">Email address<input type="email" required value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} placeholder="employee@company.com" /></label>
+          <label className="login-field">Role<select value={invite.role} onChange={(event) => setInvite({ ...invite, role: event.target.value })}><option value="sales_executive">Sales Executive</option><option value="sales_manager">Sales Manager</option><option value="company_admin">Company Admin</option></select></label>
+          <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setInviteOpen(false)}>Cancel</button><button type="submit" className="primary-button" disabled={busy}>{busy ? 'Creating...' : 'Send invitation'}</button></div>
+        </form>
+      </div>}
+    </div>
+  )
+}
+
 function SettingsPage({ user, notify, active }) {
   const [profile, setProfile] = useState({ name: user?.name || '' })
+  const [company, setCompany] = useState({ name: '' })
   const [error, setError] = useState('')
   const [whatsappStatus, setWhatsappStatus] = useState(null)
   const [whatsappStatusError, setWhatsappStatusError] = useState('')
@@ -1092,11 +1213,23 @@ function SettingsPage({ user, notify, active }) {
       .catch((requestError) => {
         if (!cancelled) setWhatsappStatusError(requestError.message)
       })
+    if (['admin', 'company_admin'].includes(user?.role)) {
+      api('/team/company')
+        .then((response) => setCompany({ name: response.data.name || '' }))
+        .catch(() => {})
+    }
     return () => { cancelled = true }
-  }, [active])
+  }, [active, user?.role])
   const submitProfile = async (event) => {
     event.preventDefault()
     try { const response = await api('/auth/me', { method: 'PUT', body: JSON.stringify(profile) }); const updated = { ...user, name: response.data.name }; saveAuthUser(updated); notify('Profile updated'); window.location.reload() } catch (requestError) { setError(requestError.message) }
+  }
+  const submitCompany = async (event) => {
+    event.preventDefault()
+    try {
+      await api('/team/company', { method: 'PUT', body: JSON.stringify(company) })
+      notify('Company settings updated')
+    } catch (requestError) { setError(requestError.message) }
   }
   return (
     <div className="page">
@@ -1110,6 +1243,14 @@ function SettingsPage({ user, notify, active }) {
             <button className="primary-button" type="submit">Save profile</button>
           </form>
         </article>
+        {['admin', 'company_admin'].includes(user?.role) && <article className="panel settings-card">
+          <PanelHeader title="Company" subtitle="Workspace identity" />
+          <form className="settings-form" onSubmit={submitCompany}>
+            <label>Company name<input value={company.name} onChange={(event) => setCompany({ name: event.target.value })} /></label>
+            {error && <div className="inline-error">{error}</div>}
+            <button className="primary-button" type="submit">Save company</button>
+          </form>
+        </article>}
         <article className="panel settings-card">
           <PanelHeader title="WhatsApp integration" subtitle="Backend configuration; secret values are never exposed" />
           {whatsappStatusError
@@ -1169,7 +1310,14 @@ export default function App() {
     setActive(page)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
-  const logout = () => { clearAuthStorage(); setUser(null); setTokenState(null); setActive('dashboard'); setSessionMessage('') }
+  const logout = async () => {
+    try { await api('/auth/logout', { method: 'POST' }) } catch {}
+    clearAuthStorage()
+    setUser(null)
+    setTokenState(null)
+    setActive('dashboard')
+    setSessionMessage('')
+  }
   if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(getAuthToken()); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
   const pages = [
     ['dashboard', <Dashboard key="dashboard" onNavigate={navigate} active={active === 'dashboard'} />],
@@ -1179,6 +1327,7 @@ export default function App() {
     ['intelligence', <IntelligencePage key="intelligence" notify={notify} active={active === 'intelligence'} />],
     ['analytics', <AnalyticsPage key="analytics" active={active === 'analytics'} />],
     ['follow-ups', <FollowUpsPage key="follow-ups" notify={notify} active={active === 'follow-ups'} />],
+    ['team', <TeamPage key="team" user={user} notify={notify} active={active === 'team'} />],
     ['profile', <ProfilePage key="profile" user={user} notify={notify} active={active === 'profile'} />],
   ]
   return <div className="app-shell"><Sidebar active={active} onChange={navigate} user={user} onLogout={logout} /><main className="main-content">{pages.map(([id, page]) => visitedPages.has(id) && <div className="cached-page" key={id} hidden={active !== id}>{page}</div>)}</main><Toast message={toast} onClose={() => setToast('')} /></div>

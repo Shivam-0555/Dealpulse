@@ -77,8 +77,13 @@ const validateInput = (body, partial = false) => {
   return values;
 };
 
-const requireLead = async (leadId) => {
-  const lead = await Lead.findById(leadId);
+const tenantFilter = (req, filter = {}) =>
+  req.user?.companyId ? { ...filter, companyId: req.user.companyId } : filter;
+
+const requireLead = async (req, leadId) => {
+  const lead = req.user?.companyId
+    ? await Lead.findOne(tenantFilter(req, { _id: leadId }))
+    : await Lead.findById(leadId);
   if (!lead) throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
   return lead;
 };
@@ -117,7 +122,7 @@ exports.getFollowUps = async (req, res) => {
     overdue: { status: "Pending", dueAt: { $lt: now } },
     history: { status: "Completed" },
   };
-  const filter = { ...filters[view] };
+  const filter = tenantFilter(req, { ...filters[view] });
   if (req.query.leadId !== undefined) {
     if (typeof req.query.leadId !== "string" || !validId.test(req.query.leadId)) {
       throw new AppError("Lead id is invalid", 400, "VALIDATION_ERROR");
@@ -138,9 +143,10 @@ exports.getFollowUps = async (req, res) => {
 
 exports.createFollowUp = async (req, res) => {
   const values = validateInput(req.body);
-  await requireLead(values.leadId);
+  await requireLead(req, values.leadId);
   const status = values.status || "Pending";
   const followUp = await FollowUp.create({
+    companyId: req.user?.companyId || undefined,
     lead: values.leadId,
     title: values.title,
     notes: values.notes || "",
@@ -159,11 +165,13 @@ exports.createFollowUp = async (req, res) => {
 exports.updateFollowUp = async (req, res) => {
   requireFollowUpId(req.params.id);
   const values = validateInput(req.body, true);
-  const followUp = await FollowUp.findById(req.params.id);
+  const followUp = req.user?.companyId
+    ? await FollowUp.findOne(tenantFilter(req, { _id: req.params.id }))
+    : await FollowUp.findById(req.params.id);
   if (!followUp) {
     throw new AppError("Follow-up not found", 404, "FOLLOW_UP_NOT_FOUND");
   }
-  if (values.leadId) await requireLead(values.leadId);
+  if (values.leadId) await requireLead(req, values.leadId);
 
   if (values.status === "Completed" && followUp.status !== "Completed") {
     followUp.completedAt = new Date();
@@ -186,7 +194,9 @@ exports.updateFollowUp = async (req, res) => {
 
 exports.deleteFollowUp = async (req, res) => {
   requireFollowUpId(req.params.id);
-  const followUp = await FollowUp.findByIdAndDelete(req.params.id);
+  const followUp = req.user?.companyId
+    ? await FollowUp.findOneAndDelete(tenantFilter(req, { _id: req.params.id }))
+    : await FollowUp.findByIdAndDelete(req.params.id);
   if (!followUp) {
     throw new AppError("Follow-up not found", 404, "FOLLOW_UP_NOT_FOUND");
   }

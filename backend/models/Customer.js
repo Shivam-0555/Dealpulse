@@ -2,8 +2,14 @@ const mongoose = require("mongoose");
 
 const customerSchema = new mongoose.Schema(
   {
+    companyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Company",
+      default: null,
+      index: true,
+    },
     name: { type: String, trim: true, default: "" },
-    phone: { type: String, required: true, trim: true, unique: true },
+    phone: { type: String, required: true, trim: true },
     lead: { type: mongoose.Schema.Types.ObjectId, ref: "Lead" },
     providerCustomerId: { type: String, trim: true, default: "" },
   },
@@ -11,6 +17,7 @@ const customerSchema = new mongoose.Schema(
 );
 
 customerSchema.index({ lead: 1 });
+customerSchema.index({ companyId: 1, phone: 1 }, { unique: true });
 
 module.exports =
   mongoose.models.Customer || mongoose.model("Customer", customerSchema);

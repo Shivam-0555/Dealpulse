@@ -84,6 +84,7 @@ const kippsRoutes = require("./routes/kippsRoutes");
 const whatsappRoutes = require("./routes/whatsappRoutes");
 const authRoutes = require("./routes/authRoutes");
 const customerRoutes = require("./routes/customerRoutes");
+const teamRoutes = require("./routes/teamRoutes");
 const apiAuth = require("./middleware/auth");
 const { requireAuth } = require("./middleware/auth");
 const { notFoundHandler, errorHandler } = require("./middleware/errorHandler");
@@ -111,6 +112,7 @@ app.use("/api/kipps", apiAuth, kippsRoutes);
 app.use("/api/whatsapp", whatsappRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/customers", requireAuth, customerRoutes);
+app.use("/api/team", teamRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

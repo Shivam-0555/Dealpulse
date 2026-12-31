@@ -7,6 +7,13 @@ const apiAuth = require("../middleware/auth");
 const { AppError } = require("../middleware/errorHandler");
 const whatsappService = require("../services/whatsappService");
 
+const tenantFilter = (req, filter = {}) =>
+  req.user?.companyId ? { ...filter, companyId: req.user.companyId } : filter;
+const webhookCompanyId = () =>
+  process.env.WHATSAPP_COMPANY_ID && /^[a-f\d]{24}$/i.test(process.env.WHATSAPP_COMPANY_ID)
+    ? process.env.WHATSAPP_COMPANY_ID
+    : null;
+
 router.post("/webhook", async (req, res) => {
   const configuration = whatsappService.getWhatsAppConfiguration();
   if (!configuration.webhook.configured) {
@@ -31,6 +38,7 @@ router.post("/webhook", async (req, res) => {
   if (body.MessageSid && body.MessageStatus) {
     const conversation = await Conversation.findOne({
       "messages.externalId": body.MessageSid,
+      ...(webhookCompanyId() ? { companyId: webhookCompanyId() } : {}),
     });
     const messageRecord = conversation?.messages.find(
       (item) => item.externalId === body.MessageSid
@@ -66,19 +74,26 @@ router.post("/webhook", async (req, res) => {
   }
 
   const customer = await Customer.findOneAndUpdate(
-    { phone },
+    { phone, ...(webhookCompanyId() ? { companyId: webhookCompanyId() } : {}) },
     {
       $set: { name: body.ProfileName || "" },
-      $setOnInsert: { phone },
+      $setOnInsert: {
+        phone,
+        ...(webhookCompanyId() ? { companyId: webhookCompanyId() } : {}),
+      },
     },
     { returnDocument: "after", upsert: true, runValidators: true }
   );
-  let conversation = await Conversation.findOne({ customer: customer._id });
+  let conversation = await Conversation.findOne({
+    customer: customer._id,
+    ...(webhookCompanyId() ? { companyId: webhookCompanyId() } : {}),
+  });
   if (!conversation) {
     conversation = await Conversation.create({
       customer: customer._id,
       channel: "whatsapp",
       provider: "twilio",
+      ...(webhookCompanyId() ? { companyId: webhookCompanyId() } : {}),
     });
   }
 
@@ -134,21 +149,25 @@ router.post("/send", apiAuth, async (req, res) => {
   const messageText = text.trim();
 
   let conversation = conversationId
-    ? await Conversation.findById(conversationId)
+    ? (req.user?.companyId
+        ? await Conversation.findOne(tenantFilter(req, { _id: conversationId }))
+        : await Conversation.findById(conversationId))
     : null;
   if (conversationId && !conversation) {
     throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
   }
 
   let customer = customerId
-    ? await Customer.findById(customerId)
+    ? (req.user?.companyId
+        ? await Customer.findOne(tenantFilter(req, { _id: customerId }))
+        : await Customer.findById(customerId))
     : conversation
       ? await Customer.findById(conversation.customer)
-    : await Customer.findOne({
+    : await Customer.findOne(tenantFilter(req, {
         phone: {
           $in: [recipientPhone, to.trim().replace(/^whatsapp:/i, "").trim()],
         },
-      });
+    }));
   if (customerId && !customer) {
     throw new AppError("Customer not found", 404, "CUSTOMER_NOT_FOUND");
   }
@@ -192,17 +211,21 @@ router.post("/send", apiAuth, async (req, res) => {
   });
 
   if (!customer) {
-    customer = await Customer.create({ phone: recipientPhone });
+    customer = await Customer.create({
+      phone: recipientPhone,
+      ...(req.user?.companyId ? { companyId: req.user.companyId } : {}),
+    });
   }
 
   if (!conversation) {
-    conversation = await Conversation.findOne({ customer: customer._id });
+    conversation = await Conversation.findOne(tenantFilter(req, { customer: customer._id }));
   }
 
   if (!conversation) {
     conversation = await Conversation.create({
       customer: customer._id,
       provider: configuration.provider,
+      ...(req.user?.companyId ? { companyId: req.user.companyId } : {}),
     });
   }
 
@@ -253,17 +276,24 @@ router.post("/conversations", apiAuth, async (req, res) => {
   if (typeof subject !== "string" || subject.trim().length > 160) {
     throw new AppError("Subject cannot exceed 160 characters", 400, "VALIDATION_ERROR");
   }
-  const customer = await Customer.findById(customerId);
+  const customer = req.user?.companyId
+    ? await Customer.findOne(tenantFilter(req, { _id: customerId }))
+    : await Customer.findById(customerId);
   if (!customer) throw new AppError("Customer not found", 404, "CUSTOMER_NOT_FOUND");
   let lead = null;
   if (leadId) {
-    lead = await Lead.findById(leadId);
+    lead = req.user?.companyId
+      ? await Lead.findOne(tenantFilter(req, { _id: leadId }))
+      : await Lead.findById(leadId);
     if (!lead) throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
   } else if (customer.lead) {
-    lead = await Lead.findById(customer.lead);
+    lead = req.user?.companyId
+      ? await Lead.findOne(tenantFilter(req, { _id: customer.lead }))
+      : await Lead.findById(customer.lead);
   }
 
   const existing = await Conversation.findOne({
+    ...(req.user?.companyId ? { companyId: req.user.companyId } : {}),
     customer: customer._id,
     status: { $in: ["Open", "active"] },
   })
@@ -285,6 +315,7 @@ router.post("/conversations", apiAuth, async (req, res) => {
     channel: "crm",
     provider: "manual",
     status: normalizeStatus(status),
+    ...(req.user?.companyId ? { companyId: req.user.companyId } : {}),
   });
   await conversation.populate("customer");
   await conversation.populate("lead");
@@ -298,7 +329,7 @@ router.post("/conversations", apiAuth, async (req, res) => {
 router.get("/conversations", apiAuth, async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
-  const filter = {};
+  const filter = tenantFilter(req);
   if (req.query.status) {
     const status = normalizeStatus(req.query.status);
     filter.status = {
@@ -322,19 +353,19 @@ router.get("/conversations", apiAuth, async (req, res) => {
   const search = String(req.query.search || "").trim();
   if (search) {
     const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const matchingCustomers = await Customer.find({
+    const matchingCustomers = await Customer.find(tenantFilter(req, {
       $or: [
         { name: { $regex: escaped, $options: "i" } },
         { phone: { $regex: escaped, $options: "i" } },
       ],
-    }).select("_id");
-    const matchingLeads = await Lead.find({
+    })).select("_id");
+    const matchingLeads = await Lead.find(tenantFilter(req, {
       $or: [
         { name: { $regex: escaped, $options: "i" } },
         { company: { $regex: escaped, $options: "i" } },
         { email: { $regex: escaped, $options: "i" } },
       ],
-    }).select("_id");
+    })).select("_id");
     filter.$or = [
       { customer: { $in: matchingCustomers.map((item) => item._id) } },
       { lead: { $in: matchingLeads.map((item) => item._id) } },
@@ -365,9 +396,9 @@ router.get("/conversations", apiAuth, async (req, res) => {
 });
 
 router.get("/conversations/:id", apiAuth, async (req, res) => {
-  const conversation = await Conversation.findById(req.params.id).populate(
-    "customer"
-  ).populate("lead");
+  const conversation = req.user?.companyId
+    ? await Conversation.findOne(tenantFilter(req, { _id: req.params.id })).populate("customer").populate("lead")
+    : await Conversation.findById(req.params.id).populate("customer").populate("lead");
   if (!conversation) {
     throw new AppError(
       "Conversation not found",
@@ -411,16 +442,24 @@ router.put("/conversations/:id", apiAuth, async (req, res) => {
       throw new AppError("Lead id is invalid", 400, "VALIDATION_ERROR");
     }
     if (req.body.leadId) {
-      const lead = await Lead.findById(req.body.leadId);
+      const lead = req.user?.companyId
+        ? await Lead.findOne(tenantFilter(req, { _id: req.body.leadId }))
+        : await Lead.findById(req.body.leadId);
       if (!lead) throw new AppError("Lead not found", 404, "LEAD_NOT_FOUND");
     }
     updates.lead = req.body.leadId || null;
   }
-  const conversation = await Conversation.findByIdAndUpdate(
-    req.params.id,
+  const conversation = req.user?.companyId
+    ? await Conversation.findOneAndUpdate(
+    tenantFilter(req, { _id: req.params.id }),
     updates,
     { returnDocument: "after", runValidators: true }
-  ).populate("customer").populate("lead");
+  ).populate("customer").populate("lead")
+    : await Conversation.findByIdAndUpdate(
+        req.params.id,
+        updates,
+        { returnDocument: "after", runValidators: true }
+      ).populate("customer").populate("lead");
   if (!conversation) {
     throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
   }
@@ -431,7 +470,9 @@ router.post("/conversations/:id/messages", apiAuth, async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   if (!text) throw new AppError("Message text is required", 400, "VALIDATION_ERROR");
   if (text.length > 5000) throw new AppError("Message cannot exceed 5000 characters", 400, "VALIDATION_ERROR");
-  const conversation = await Conversation.findById(req.params.id).populate("customer").populate("lead");
+  const conversation = req.user?.companyId
+    ? await Conversation.findOne(tenantFilter(req, { _id: req.params.id })).populate("customer").populate("lead")
+    : await Conversation.findById(req.params.id).populate("customer").populate("lead");
   if (!conversation) throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
   conversation.messages.push({
     direction: "outbound",
@@ -450,7 +491,9 @@ router.post("/conversations/:id/messages", apiAuth, async (req, res) => {
 });
 
 router.delete("/conversations/:id", apiAuth, async (req, res) => {
-  const conversation = await Conversation.findByIdAndDelete(req.params.id);
+  const conversation = req.user?.companyId
+    ? await Conversation.findOneAndDelete(tenantFilter(req, { _id: req.params.id }))
+    : await Conversation.findByIdAndDelete(req.params.id);
   if (!conversation) throw new AppError("Conversation not found", 404, "CONVERSATION_NOT_FOUND");
   res.status(200).json({
     success: true,
