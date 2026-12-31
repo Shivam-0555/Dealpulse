@@ -9,6 +9,7 @@ const {
   REFRESH_COOKIE,
   hashToken,
 } = require("../services/authSessionService");
+const { parseCorsOrigins } = require("../config/corsOrigins");
 
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -22,10 +23,7 @@ const constantTimeEqual = (left, right) => {
 const isAllowedOrigin = (req) => {
   const origin = req.get("origin");
   if (!origin) return process.env.NODE_ENV !== "production";
-  const configured = (process.env.CORS_ORIGINS || "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+  const configured = parseCorsOrigins(process.env.CORS_ORIGINS);
   if (configured.length) return configured.includes(origin);
   if (process.env.NODE_ENV === "production") return false;
   return origin === `${req.protocol}://${req.get("host")}`;
@@ -78,6 +76,7 @@ const csrfProtection = async (req, res, next) => {
     const unauthenticatedTransition = new Set([
       "/api/auth/login",
       "/api/auth/register",
+      "/api/auth/company-register",
       "/api/auth/forgot-password",
       "/api/auth/reset-password",
       "/api/auth/refresh",

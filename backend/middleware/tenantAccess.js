@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const Company = require("../models/Company");
 const User = require("../models/User");
 const Lead = require("../models/Lead");
 const { AppError } = require("./errorHandler");
@@ -19,6 +20,7 @@ const getDescendantUserIds = async (companyId, rootUserId) => {
         restrictSearchWithMatch: {
           companyId: tenantId,
           active: { $ne: false },
+          role: { $nin: ["admin", "company_admin", "super_admin"] },
         },
       },
     },
@@ -27,7 +29,7 @@ const getDescendantUserIds = async (companyId, rootUserId) => {
   return (hierarchy?.descendantIds || []).map((userId) => String(userId));
 };
 
-const requireCompanyMembership = (req, res, next) => {
+const requireCompanyMembership = async (req, res, next) => {
   if (process.env.NODE_ENV === "test" && !req.user) return next();
   if (!req.user) {
     return next(new AppError("Authentication is required", 401, "UNAUTHORIZED"));
@@ -35,7 +37,18 @@ const requireCompanyMembership = (req, res, next) => {
   if (!req.user.companyId || normalizeRole(req.user.role) === "super_admin") {
     return next(new AppError("An active company workspace is required", 403, "WORKSPACE_REQUIRED"));
   }
-  return next();
+  try {
+    const company = await Company.findOne({
+      _id: req.user.companyId,
+      status: { $ne: "suspended" },
+    }).select("_id");
+    if (!company) {
+      return next(new AppError("This company workspace is unavailable", 403, "WORKSPACE_SUSPENDED"));
+    }
+    return next();
+  } catch (error) {
+    return next(error);
+  }
 };
 
 const getManagedUserIds = async (req) => {

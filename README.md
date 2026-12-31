@@ -88,6 +88,15 @@ It helps businesses organize customer data, analyze leads, prioritize opportunit
 
 The backend uses `JWT_SECRET` (at least 32 characters in production), `CORS_ORIGINS`, and secure cookies. Telegram bot configuration additionally requires `TELEGRAM_WEBHOOK_BASE_URL` (HTTPS) and a 32-byte `TELEGRAM_ENCRYPTION_KEY` encoded as 64 hexadecimal characters. Twilio inbound messages require a verified `WHATSAPP_COMPANY_ID`; they are not assigned to a default workspace.
 
+## Platform and workspace onboarding
+
+- Normal users register at `/register` without choosing a company, then browse active workspaces and request membership.
+- Company owners submit an application at `/company-register`. Submission creates only a pending registration; it does not create a workspace or grant CRM access.
+- The existing Super Admin bootstrap script creates platform administrators. A Super Admin reviews applications in the platform portal and can approve, reject, suspend, or reactivate companies.
+- On approval, HeadPlus creates the company workspace and its Company Admin owner. Company Admins review membership requests and choose the applicant's permitted Manager or Employee role.
+- Company Admins can manage company details, teams, assignments, and invitations. Managers can invite Employees and access their authorized team only.
+- No new environment variables are required for these flows. The existing email settings (`RESEND_API_KEY`, `EMAIL_FROM`) are optional for delivery; requests remain visible in the authenticated platform or company review queue when email is not configured.
+
 To inventory records with missing or null `companyId`, explicitly set `MONGO_URI` to the intended database and run:
 
 ```sh

@@ -20,6 +20,8 @@ const crypto = require("node:crypto");
 const connectDB = require("../config/db");
 const app = require("../app");
 const Company = require("../models/Company");
+const CompanyRegistration = require("../models/CompanyRegistration");
+const MembershipRequest = require("../models/MembershipRequest");
 const User = require("../models/User");
 const Lead = require("../models/Lead");
 const Customer = require("../models/Customer");
@@ -36,6 +38,7 @@ let server;
 let baseUrl;
 let companyAId;
 let companyBId;
+let platformToken;
 
 const fixtureEmails = [
   "tenant-a-admin@dealpulse-test.invalid",
@@ -45,6 +48,22 @@ const fixtureEmails = [
   "tenant-session@dealpulse-test.invalid",
   "tenant-role-admin@dealpulse-test.invalid",
   "tenant-migration@dealpulse-test.invalid",
+  "tenant-platform-admin@dealpulse-test.invalid",
+  "tenant-directory-user@dealpulse-test.invalid",
+  "tenant-company-a-owner@dealpulse-test.invalid",
+  "tenant-company-b-owner@dealpulse-test.invalid",
+  "tenant-rejected-owner@dealpulse-test.invalid",
+];
+const fixtureBusinessEmails = [
+  "tenant-a-business@dealpulse-test.invalid",
+  "tenant-b-business@dealpulse-test.invalid",
+  "tenant-company-a-business@dealpulse-test.invalid",
+  "tenant-company-b-business@dealpulse-test.invalid",
+  "tenant-rejected-business@dealpulse-test.invalid",
+  "tenant-session-business@dealpulse-test.invalid",
+  "tenant-legacy-business@dealpulse-test.invalid",
+  "tenant-role-business@dealpulse-test.invalid",
+  "tenant-reset-business@dealpulse-test.invalid",
 ];
 const fixturePhones = ["+15550001001", "+15550001002"];
 
@@ -104,6 +123,43 @@ const csrfHeader = (cookieJar) => {
   return cookie ? { "X-CSRF-Token": decodeURIComponent(cookie.slice("csrf_token=".length)) } : {};
 };
 
+const submitCompanyRegistration = async ({ name, companyName, email, businessEmail, password }) => {
+  const response = await http("/api/auth/company-register", null, {
+    method: "POST",
+    body: JSON.stringify({
+      name,
+      companyName,
+      email,
+      businessEmail,
+      password,
+      industry: "Professional Services",
+      country: "United States",
+      website: "https://example.test",
+      phone: "+15550000000",
+    }),
+  });
+  return response;
+};
+
+const approveCompanyRegistration = async (registrationId) =>
+  http(`/api/platform/company-registrations/${registrationId}/approve`, platformToken, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+
+const registerApprovedCompany = async ({ name, companyName, email, businessEmail, password }) => {
+  const submitted = await submitCompanyRegistration({ name, companyName, email, businessEmail, password });
+  assert.equal(submitted.status, 202);
+  const approved = await approveCompanyRegistration(submitted.body.data.id);
+  assert.equal(approved.status, 200);
+  const login = await http("/api/auth/login", null, {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+  assert.equal(login.status, 200);
+  return login;
+};
+
 const cleanupFixtures = async () => {
   if (!mongoose.connection.readyState) return;
   const users = await User.find({ email: { $in: fixtureEmails } }).select("_id companyId");
@@ -114,6 +170,8 @@ const cleanupFixtures = async () => {
     ]),
   ];
   await Promise.all([
+    CompanyRegistration.deleteMany({ ownerEmail: { $in: fixtureEmails } }),
+    MembershipRequest.deleteMany({ userId: { $in: users.map((user) => user._id) } }),
     ...(companyIds.length
       ? [
           Lead.deleteMany({ companyId: { $in: companyIds } }),
@@ -127,6 +185,7 @@ const cleanupFixtures = async () => {
     Customer.deleteMany({ phone: { $in: fixturePhones } }),
     AuthSession.deleteMany({ userId: { $in: users.map((user) => user._id) } }),
     User.deleteMany({ _id: { $in: users.map((user) => user._id) } }),
+    Company.deleteMany({ businessEmail: { $in: fixtureBusinessEmails } }),
     ...(companyIds.length ? [Company.deleteMany({ _id: { $in: companyIds } })] : []),
   ]);
 };
@@ -152,7 +211,19 @@ test.before(async () => {
     Conversation.createIndexes(),
     FollowUp.createIndexes(),
     User.createIndexes(),
+    CompanyRegistration.createIndexes(),
+    MembershipRequest.createIndexes(),
   ]);
+  const platformAdmin = await createSuperAdmin({
+    name: "Integration Platform Admin",
+    email: fixtureEmails[7],
+    password: "Platform-integration-password-123!",
+  });
+  platformToken = jwt.sign(
+    { sub: String(platformAdmin._id), sessionVersion: platformAdmin.sessionVersion || 0 },
+    process.env.JWT_SECRET,
+    { expiresIn: "1h" }
+  );
   server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -164,28 +235,206 @@ test.after(async () => {
   await mongoose.disconnect();
 });
 
-test("real MongoDB isolates two companies and enforces cross-company access", async () => {
-  const registerA = await http("/api/auth/register", null, {
-    method: "POST",
-    body: JSON.stringify({
-      name: "Tenant A Admin",
-      companyName: "Tenant A Integration",
-      email: fixtureEmails[0],
-      password: "tenant-a-password",
-    }),
+test("company approval and user membership approval gate workspace access", async () => {
+  const pendingCompany = await submitCompanyRegistration({
+    name: "Company A Owner",
+    companyName: "Membership Company A",
+    email: fixtureEmails[9],
+    businessEmail: fixtureBusinessEmails[2],
+    password: "company-a-owner-password",
   });
-  assert.equal(registerA.status, 201);
+  assert.equal(pendingCompany.status, 202);
+  assert.equal(pendingCompany.body.data.status, "pending");
+  assert.equal(await User.exists({ email: fixtureEmails[9] }), null);
+  assert.equal(await Company.exists({ businessEmail: fixtureBusinessEmails[2] }), null);
+  assert.equal((await http("/api/auth/login", null, {
+    method: "POST",
+    body: JSON.stringify({ email: fixtureEmails[9], password: "company-a-owner-password" }),
+  })).status, 401);
 
-  const registerB = await http("/api/auth/register", null, {
+  const duplicateCompany = await submitCompanyRegistration({
+    name: "Company A Owner",
+    companyName: "Membership Company A",
+    email: fixtureEmails[9],
+    businessEmail: fixtureBusinessEmails[2],
+    password: "company-a-owner-password",
+  });
+  assert.equal(duplicateCompany.status, 409);
+
+  const approvedCompany = await approveCompanyRegistration(pendingCompany.body.data.id);
+  assert.equal(approvedCompany.status, 200);
+  assert.equal(approvedCompany.body.data.emailDelivered, false);
+  const companyAIdForMembership = String(approvedCompany.body.data.companyId);
+  const ownerA = await http("/api/auth/login", null, {
+    method: "POST",
+    body: JSON.stringify({ email: fixtureEmails[9], password: "company-a-owner-password" }),
+  });
+  assert.equal(ownerA.status, 200);
+  assert.equal(ownerA.body.data.user.role, "company_admin");
+  assert.equal(ownerA.body.data.user.companyId, companyAIdForMembership);
+
+  const companyBLogin = await registerApprovedCompany({
+    name: "Company B Owner",
+    companyName: "Membership Company B",
+    email: fixtureEmails[10],
+    businessEmail: fixtureBusinessEmails[3],
+    password: "company-b-owner-password",
+  });
+  const companyBIdForMembership = String(companyBLogin.body.data.user.companyId);
+  companyAId = companyAIdForMembership;
+  companyBId = companyBIdForMembership;
+
+  const ownerSpoof = await http("/api/auth/register", null, {
     method: "POST",
     body: JSON.stringify({
-      name: "Tenant B Admin",
-      companyName: "Tenant B Integration",
-      email: fixtureEmails[1],
-      password: "tenant-b-password",
+      name: "Spoofed Company Admin",
+      email: fixtureEmails[8],
+      password: "normal-user-password",
+      role: "company_admin",
+      companyId: companyAIdForMembership,
     }),
   });
-  assert.equal(registerB.status, 201);
+  assert.equal(ownerSpoof.status, 400);
+  const normalUser = await http("/api/auth/register", null, {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Directory User",
+      email: fixtureEmails[8],
+      password: "normal-user-password",
+    }),
+  });
+  assert.equal(normalUser.status, 201);
+  assert.equal(normalUser.body.data.user.role, "normal_user");
+  assert.equal(normalUser.body.data.user.companyId, null);
+  const userToken = normalUser.body.data.token;
+
+  const unauthenticatedPlatform = await http("/api/platform/overview");
+  assert.equal(unauthenticatedPlatform.status, 401);
+  const userPlatform = await http("/api/platform/overview", userToken);
+  assert.equal(userPlatform.status, 403);
+  const userCrmBeforeApproval = await http("/api/leads", userToken);
+  assert.equal(userCrmBeforeApproval.status, 403);
+
+  const directory = await http("/api/directory/companies", userToken);
+  assert.equal(directory.status, 200);
+  assert.equal(directory.body.data.some((company) => String(company._id) === companyAIdForMembership), true);
+  assert.equal(directory.body.data.some((company) => String(company._id) === companyBIdForMembership), true);
+  const forgedJoin = await http(`/api/directory/companies/${companyAIdForMembership}/join`, userToken, {
+    method: "POST",
+    body: JSON.stringify({ companyId: companyBIdForMembership, role: "company_admin" }),
+  });
+  assert.equal(forgedJoin.status, 400);
+  const joinRequest = await http(`/api/directory/companies/${companyAIdForMembership}/join`, userToken, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.equal(joinRequest.status, 201);
+  assert.equal(joinRequest.body.data.status, "pending");
+  const duplicateJoin = await http(`/api/directory/companies/${companyAIdForMembership}/join`, userToken, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.equal(duplicateJoin.status, 409);
+
+  const tokenA = ownerA.body.data.token;
+  const tokenB = companyBLogin.body.data.token;
+  const requestsA = await http("/api/team/membership-requests", tokenA);
+  const requestsB = await http("/api/team/membership-requests", tokenB);
+  assert.equal(requestsA.status, 200);
+  assert.equal(requestsA.body.data.length, 1);
+  assert.equal(requestsB.status, 200);
+  assert.equal(requestsB.body.data.length, 0);
+  const crossCompanyApproval = await http(
+    `/api/team/membership-requests/${joinRequest.body.data.id}/approve`,
+    tokenB,
+    { method: "POST", body: JSON.stringify({ role: "sales_executive" }) }
+  );
+  assert.equal(crossCompanyApproval.status, 404);
+  const approvedMembership = await http(
+    `/api/team/membership-requests/${joinRequest.body.data.id}/approve`,
+    tokenA,
+    { method: "POST", body: JSON.stringify({ role: "sales_executive" }) }
+  );
+  assert.equal(approvedMembership.status, 200);
+  assert.equal(approvedMembership.body.data.member.role, "agent");
+
+  const refreshedUser = await http("/api/auth/me", userToken);
+  assert.equal(refreshedUser.status, 200);
+  assert.equal(refreshedUser.body.data.companyId, companyAIdForMembership);
+  assert.equal(refreshedUser.body.data.role, "agent");
+  const history = await http("/api/directory/requests", userToken);
+  assert.equal(history.body.data.find((item) => String(item.companyId._id) === companyAIdForMembership).status, "approved");
+
+  const leadA = await http("/api/leads", tokenA, {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Assigned Company A Lead",
+      phone: "+15550001051",
+      assignedTo: approvedMembership.body.data.member.id,
+    }),
+  });
+  assert.equal(leadA.status, 201);
+  const leadB = await http("/api/leads", tokenB, {
+    method: "POST",
+    body: JSON.stringify({ name: "Company B Private Lead", phone: "+15550001052" }),
+  });
+  assert.equal(leadB.status, 201);
+  const employeeLeadList = await http("/api/leads", userToken);
+  assert.equal(employeeLeadList.body.data.some((lead) => String(lead._id) === String(leadA.body.data._id)), true);
+  assert.equal(employeeLeadList.body.data.some((lead) => String(lead._id) === String(leadB.body.data._id)), false);
+  assert.equal((await http(`/api/leads/${leadB.body.data._id}`, userToken)).status, 404);
+  assert.equal((await http(`/api/leads/${leadB.body.data._id}`, userToken, {
+    method: "PUT",
+    body: JSON.stringify({ name: "Cross-company update" }),
+  })).status, 404);
+  assert.equal((await http(`/api/leads/${leadB.body.data._id}`, userToken, { method: "DELETE" })).status, 403);
+
+  const rejectedCompany = await submitCompanyRegistration({
+    name: "Rejected Owner",
+    companyName: "Rejected Workspace",
+    email: fixtureEmails[11],
+    businessEmail: fixtureBusinessEmails[4],
+    password: "rejected-owner-password",
+  });
+  assert.equal(rejectedCompany.status, 202);
+  const rejection = await http(
+    `/api/platform/company-registrations/${rejectedCompany.body.data.id}/reject`,
+    platformToken,
+    { method: "POST", body: JSON.stringify({ reason: "Unable to verify business information." }) }
+  );
+  assert.equal(rejection.status, 200);
+  assert.equal(await User.exists({ email: fixtureEmails[11] }), null);
+  assert.equal(await Company.exists({ businessEmail: fixtureBusinessEmails[4] }), null);
+
+  const suspended = await http(`/api/platform/companies/${companyAIdForMembership}/status`, platformToken, {
+    method: "PATCH",
+    body: JSON.stringify({ status: "suspended" }),
+  });
+  assert.equal(suspended.status, 200);
+  assert.equal((await http("/api/leads", tokenA)).status, 403);
+  const reactivated = await http(`/api/platform/companies/${companyAIdForMembership}/status`, platformToken, {
+    method: "PATCH",
+    body: JSON.stringify({ status: "active" }),
+  });
+  assert.equal(reactivated.status, 200);
+});
+
+test("real MongoDB isolates two companies and enforces cross-company access", async () => {
+  const registerA = await registerApprovedCompany({
+    name: "Tenant A Admin",
+    companyName: "Tenant A Integration",
+    email: fixtureEmails[0],
+    businessEmail: fixtureBusinessEmails[0],
+    password: "tenant-a-password",
+  });
+
+  const registerB = await registerApprovedCompany({
+    name: "Tenant B Admin",
+    companyName: "Tenant B Integration",
+    email: fixtureEmails[1],
+    businessEmail: fixtureBusinessEmails[1],
+    password: "tenant-b-password",
+  });
 
   const tokenA = registerA.body.data.token;
   const tokenB = registerB.body.data.token;
@@ -512,7 +761,28 @@ test("real MongoDB enforces recursive manager and employee assignment boundaries
       body: JSON.stringify({ managerId: String(childManager._id) }),
     });
     assert.equal(cycleAttempt.status, 400);
-    assert.equal((await http("/api/team", rootToken)).status, 403);
+    const managerTeam = await http("/api/team", rootToken);
+    assert.equal(managerTeam.status, 200);
+    assert.equal(managerTeam.body.data.members.some((member) => String(member._id) === String(peer._id)), false);
+    const managerRoleInvite = await http("/api/team/invitations", rootToken, {
+      method: "POST",
+      body: JSON.stringify({
+        email: `manager-elevated-${Date.now()}@dealpulse-test.invalid`,
+        role: "sales_manager",
+      }),
+    });
+    assert.equal(managerRoleInvite.status, 403);
+    const managerInvite = await http("/api/team/invitations", rootToken, {
+      method: "POST",
+      body: JSON.stringify({
+        email: `manager-invite-${Date.now()}@dealpulse-test.invalid`,
+        role: "sales_executive",
+      }),
+    });
+    assert.equal(managerInvite.status, 201);
+    const managerInvitation = await Invitation.findById(managerInvite.body.data.id);
+    assert.equal(String(managerInvitation.invitedBy), String(rootManager._id));
+    assert.equal(String(managerInvitation.managerId), String(rootManager._id));
 
     const superAdminCrmAccess = await http("/api/leads", superAdminToken);
     assert.equal(superAdminCrmAccess.status, 403);
@@ -525,6 +795,7 @@ test("real MongoDB enforces recursive manager and employee assignment boundaries
       Conversation.deleteMany({ _id: { $in: [employeeConversation._id, peerConversation._id] } }),
       Customer.deleteMany({ _id: { $in: [employeeCustomer._id, peerCustomer._id] } }),
       Lead.deleteMany({ companyId: company._id }),
+      Invitation.deleteMany({ companyId: company._id }),
       User.deleteMany({ _id: { $in: testUserIds } }),
       Company.deleteOne({ _id: company._id }),
     ]);
@@ -751,16 +1022,25 @@ test("cookie sessions enforce CSRF, rotate refresh tokens, and revoke devices", 
   const previousLegacyBearer = process.env.AUTH_LEGACY_BEARER;
   delete process.env.AUTH_LEGACY_BEARER;
   try {
-    const registration = await httpWithCookies("/api/auth/register", "", {
+    const submitted = await submitCompanyRegistration({
+      name: "Session Integration",
+      companyName: "Session Security Integration",
+      email: fixtureEmails[4],
+      businessEmail: fixtureBusinessEmails[5],
+      password: "session-test-password",
+    });
+    assert.equal(submitted.status, 202);
+    assert.equal(Boolean(await Company.exists({ businessEmail: fixtureBusinessEmails[5] })), false);
+    const approved = await approveCompanyRegistration(submitted.body.data.id);
+    assert.equal(approved.status, 200);
+    const registration = await httpWithCookies("/api/auth/login", "", {
       method: "POST",
       body: JSON.stringify({
-        name: "Session Integration",
-        companyName: "Session Security Integration",
         email: fixtureEmails[4],
         password: "session-test-password",
       }),
     });
-    assert.equal(registration.status, 201);
+    assert.equal(registration.status, 200);
     assert.equal(registration.body.data.token, undefined);
     const accessCookie = registration.setCookieHeaders.find((item) => item.startsWith("access_token="));
     const refreshCookie = registration.setCookieHeaders.find((item) => item.startsWith("refresh_token="));
@@ -850,16 +1130,13 @@ test("cookie sessions enforce CSRF, rotate refresh tokens, and revoke devices", 
 });
 
 test("legacy bearer sessions migrate to HttpOnly cookie sessions", async () => {
-  const registered = await httpWithCookies("/api/auth/register", "", {
-    method: "POST",
-    body: JSON.stringify({
-      name: "Legacy Migration",
-      companyName: "Legacy Session Migration",
-      email: fixtureEmails[6],
-      password: "legacy-migration-password",
-    }),
+  const registered = await registerApprovedCompany({
+    name: "Legacy Migration",
+    companyName: "Legacy Session Migration",
+    email: fixtureEmails[6],
+    businessEmail: fixtureBusinessEmails[6],
+    password: "legacy-migration-password",
   });
-  assert.equal(registered.status, 201);
   const user = await User.findOne({ email: fixtureEmails[6] });
   const legacyToken = jwt.sign(
     {
@@ -881,16 +1158,13 @@ test("legacy bearer sessions migrate to HttpOnly cookie sessions", async () => {
 });
 
 test("real MongoDB verifies role permissions and invitation acceptance", async () => {
-  const registered = await http("/api/auth/register", null, {
-    method: "POST",
-    body: JSON.stringify({
-      name: "Tenant Role Admin",
-      companyName: "Tenant Role Integration",
-      email: "tenant-role-admin@dealpulse-test.invalid",
-      password: "role-admin-password",
-    }),
+  const registered = await registerApprovedCompany({
+    name: "Tenant Role Admin",
+    companyName: "Tenant Role Integration",
+    email: fixtureEmails[5],
+    businessEmail: fixtureBusinessEmails[7],
+    password: "role-admin-password",
   });
-  assert.equal(registered.status, 201);
   const companyId = registered.body.data.user.companyId;
   companyAId = companyId;
   const adminToken = registered.body.data.token;
@@ -972,16 +1246,13 @@ test("real MongoDB verifies role permissions and invitation acceptance", async (
 });
 
 test("real MongoDB persists password reset state and rejects old credentials", async () => {
-  const registered = await http("/api/auth/register", null, {
-    method: "POST",
-    body: JSON.stringify({
-      name: "Tenant Reset Admin",
-      companyName: "Tenant Reset Integration",
-      email: fixtureEmails[3],
-      password: "old-reset-password",
-    }),
+  const registered = await registerApprovedCompany({
+    name: "Tenant Reset Admin",
+    companyName: "Tenant Reset Integration",
+    email: fixtureEmails[3],
+    businessEmail: fixtureBusinessEmails[8],
+    password: "old-reset-password",
   });
-  assert.equal(registered.status, 201);
   companyBId = registered.body.data.user.companyId;
 
   const forgot = await http("/api/auth/forgot-password", null, {

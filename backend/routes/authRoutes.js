@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const { rateLimit } = require("express-rate-limit");
 const User = require("../models/User");
 const Company = require("../models/Company");
+const CompanyRegistration = require("../models/CompanyRegistration");
 const AuthSession = require("../models/AuthSession");
 const { AppError } = require("../middleware/errorHandler");
 const { requireAuth } = require("../middleware/auth");
@@ -28,7 +29,7 @@ const authLimiter = rateLimit({
 });
 
 router.use(
-  ["/login", "/register", "/forgot-password", "/reset-password", "/refresh", "/migrate-session"],
+  ["/login", "/register", "/company-register", "/forgot-password", "/reset-password", "/refresh", "/migrate-session"],
   authLimiter
 );
 
@@ -71,55 +72,121 @@ router.post("/register", async (req, res) => {
   if (!process.env.JWT_SECRET) {
     throw new AppError("JWT_SECRET is required", 503, "INTEGRATION_NOT_CONFIGURED");
   }
-  const { name, email, password, companyName } = req.body || {};
+  const { name, email, password } = req.body || {};
+  const unexpected = Object.keys(req.body || {}).filter((key) => !["name", "email", "password"].includes(key));
   if (
+    unexpected.length ||
     typeof name !== "string" ||
     !name.trim() ||
     name.trim().length > 160 ||
     !validEmail(email) ||
-    !validNewPassword(password) ||
-    (companyName !== undefined && (typeof companyName !== "string" || !companyName.trim()))
+    !validNewPassword(password)
   ) {
     throw new AppError(
-      "Name, company name, valid email, and a password of 8 or more characters and at most 72 UTF-8 bytes are required",
+      "Full name, valid email, and a password of 8 or more characters and at most 72 UTF-8 bytes are required; workspace and role fields are not accepted",
       400,
       "VALIDATION_ERROR"
     );
   }
 
   const normalizedEmail = String(email).trim().toLowerCase();
-  if (await User.findOne({ email: normalizedEmail })) {
+  const [existingUser, pendingCompanyOwner] = await Promise.all([
+    User.findOne({ email: normalizedEmail }).select("_id"),
+    CompanyRegistration.findOne({
+      ownerEmail: normalizedEmail,
+      status: { $in: ["pending", "processing"] },
+    }).select("_id"),
+  ]);
+  if (existingUser || pendingCompanyOwner) {
     throw new AppError("An account with this email already exists", 409, "DUPLICATE_RESOURCE");
   }
-  const baseName = String(companyName || `${name.trim()} Personal Workspace`).trim();
-  const baseSlug = baseName
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 80);
-  if (!baseSlug) {
-    throw new AppError("Company name is invalid", 400, "VALIDATION_ERROR");
-  }
-  let slug = baseSlug;
-  let suffix = 1;
-  while (await Company.findOne({ slug })) {
-    slug = `${baseSlug}-${suffix++}`;
-  }
-  const company = await Company.create({
-    name: baseName,
-    slug,
-  });
   const user = await User.create({
     name: name.trim(),
     email: normalizedEmail,
     passwordHash: await bcrypt.hash(password, 12),
-    companyId: company._id,
-    role: "company_admin",
+    companyId: null,
+    role: "normal_user",
   });
 
   const { accessToken } = await createAuthSession(user, req, res);
   res.status(201).json(authResponse(user, accessToken));
+});
+
+router.post("/company-register", async (req, res) => {
+  const body = req.body || {};
+  const allowedFields = ["name", "companyName", "email", "businessEmail", "password", "industry", "website", "phone", "country"];
+  const unexpected = Object.keys(body).filter((key) => !allowedFields.includes(key));
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const companyName = typeof body.companyName === "string" ? body.companyName.trim() : "";
+  const ownerEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const businessEmail = typeof body.businessEmail === "string"
+    ? body.businessEmail.trim().toLowerCase()
+    : "";
+  const industry = typeof body.industry === "string" ? body.industry.trim() : "";
+  const country = typeof body.country === "string" ? body.country.trim() : "";
+  const website = typeof body.website === "string" ? body.website.trim() : "";
+  const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+  if (
+    unexpected.length ||
+    (body.website !== undefined && typeof body.website !== "string") ||
+    (body.phone !== undefined && typeof body.phone !== "string") ||
+    !name || name.length > 160 ||
+    !companyName || companyName.length > 160 ||
+    !validEmail(ownerEmail) ||
+    !validEmail(businessEmail) ||
+    !validNewPassword(body.password) ||
+    !industry || industry.length > 100 ||
+    !country || country.length > 100 ||
+    website.length > 300 ||
+    phone.length > 40 ||
+    (website && !/^https?:\/\/\S+$/i.test(website))
+  ) {
+    throw new AppError(
+      "Owner, company, business email, industry, country, and a valid password are required",
+      400,
+      "VALIDATION_ERROR"
+    );
+  }
+  const exactCompanyName = new RegExp(`^${companyName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+  const [existingOwner, existingCompany, pendingOwner, pendingBusiness] = await Promise.all([
+    User.findOne({ email: ownerEmail }).select("_id"),
+    Company.findOne({ $or: [{ businessEmail }, { name: exactCompanyName }] }).select("_id"),
+    CompanyRegistration.findOne({
+      ownerEmail,
+      status: { $in: ["pending", "processing"] },
+    }).select("_id"),
+    CompanyRegistration.findOne({
+      $or: [{ businessEmail }, { companyName: exactCompanyName }],
+      status: { $in: ["pending", "processing"] },
+    }).select("_id"),
+  ]);
+  if (existingOwner || existingCompany || pendingOwner || pendingBusiness) {
+    throw new AppError(
+      "An account or company registration already exists for this owner or business email",
+      409,
+      "DUPLICATE_RESOURCE"
+    );
+  }
+  const registration = await CompanyRegistration.create({
+    ownerName: name,
+    ownerEmail,
+    passwordHash: await bcrypt.hash(body.password, 12),
+    companyName,
+    businessEmail,
+    industry,
+    website,
+    phone,
+    country,
+  });
+  res.status(202).json({
+    success: true,
+    message: "Company registration submitted for platform review",
+    data: {
+      id: registration._id,
+      companyName: registration.companyName,
+      status: registration.status,
+    },
+  });
 });
 
 router.post("/login", async (req, res) => {
@@ -136,6 +203,17 @@ router.post("/login", async (req, res) => {
   }
   if (user.active === false) {
     throw new AppError("This employee account is deactivated", 403, "FORBIDDEN");
+  }
+  if (user.companyId) {
+    const company = await Company.findOne({
+      _id: user.companyId,
+      status: { $ne: "suspended" },
+    }).select("_id");
+    if (!company) {
+      throw new AppError("This company workspace is unavailable", 403, "WORKSPACE_SUSPENDED");
+    }
+  } else if (user.role !== "normal_user" && user.role !== "super_admin") {
+    throw new AppError("This account is not associated with an active workspace", 403, "WORKSPACE_REQUIRED");
   }
   const { accessToken } = await createAuthSession(user, req, res);
   res.status(200).json(authResponse(user, accessToken));

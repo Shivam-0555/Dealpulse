@@ -5,6 +5,7 @@ const helmet = require("helmet");
 const { rateLimit } = require("express-rate-limit");
 const cookieParser = require("cookie-parser");
 const csrfProtection = require("./middleware/csrfProtection");
+const { parseCorsOrigins } = require("./config/corsOrigins");
 
 const app = express();
 
@@ -17,8 +18,9 @@ app.set(
       : false
 );
 
-const allowedOrigins = process.env.CORS_ORIGINS
-  ? process.env.CORS_ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean)
+const configuredOrigins = parseCorsOrigins(process.env.CORS_ORIGINS);
+const allowedOrigins = configuredOrigins.length
+  ? configuredOrigins
   : process.env.NODE_ENV === "production"
     ? []
     : true;
@@ -88,6 +90,7 @@ const authRoutes = require("./routes/authRoutes");
 const customerRoutes = require("./routes/customerRoutes");
 const teamRoutes = require("./routes/teamRoutes");
 const platformRoutes = require("./routes/platformRoutes");
+const directoryRoutes = require("./routes/directoryRoutes");
 const telegramRoutes = require("./routes/telegramRoutes");
 const apiAuth = require("./middleware/auth");
 const { requireAuth } = require("./middleware/auth");
@@ -120,6 +123,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/customers", requireAuth, requireCompanyMembership, customerRoutes);
 app.use("/api/team", teamRoutes);
 app.use("/api/platform", requireAuth, platformRoutes);
+app.use("/api/directory", directoryRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

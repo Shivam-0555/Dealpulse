@@ -134,6 +134,7 @@ test("forgot password keeps responses private and does not claim email delivery"
 
 test("team endpoints reject unauthorized and cross-company operations", async () => {
   const originalFindById = User.findById;
+  const originalFindOne = User.findOne;
   const originalMemberUpdate = User.findOneAndUpdate;
 
   User.findById = async (id) =>
@@ -157,6 +158,9 @@ test("team endpoints reject unauthorized and cross-company operations", async ()
           sessionVersion: 0,
         };
 
+  User.findOne = () => ({
+    select: () => Promise.resolve({ _id: memberId, role: "agent" }),
+  });
   let memberFilter;
   User.findOneAndUpdate = (filter) => {
     memberFilter = filter;
@@ -181,6 +185,7 @@ test("team endpoints reject unauthorized and cross-company operations", async ()
     assert.equal(memberFilter.companyId, companyId);
   } finally {
     User.findById = originalFindById;
+    User.findOne = originalFindOne;
     User.findOneAndUpdate = originalMemberUpdate;
   }
 });

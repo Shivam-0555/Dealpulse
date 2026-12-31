@@ -4,12 +4,14 @@ const http = require("node:http");
 process.env.NODE_ENV = "test";
 process.env.RATE_LIMIT_ENABLED = "false";
 process.env.JWT_SECRET = "unit-test-secret-at-least-32-characters";
+process.env.CORS_ORIGINS = "https://dealpulse-ulkv.vercel.app/,http://localhost:3000";
 
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const User = require("../models/User");
 const Lead = require("../models/Lead");
 const FollowUp = require("../models/FollowUp");
+const Company = require("../models/Company");
 const { requireAuth } = require("../middleware/auth");
 const app = require("../app");
 
@@ -44,6 +46,27 @@ test("Express handles nested API routes and CORS preflight", async () => {
     });
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+
+    const localPreflight = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://localhost:3000",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    assert.equal(localPreflight.status, 204);
+    assert.equal(localPreflight.headers.get("access-control-allow-origin"), "http://localhost:3000");
+
+    const localCsrfCheck = await fetch(`${baseUrl}/api/auth/me`, {
+      method: "PUT",
+      headers: {
+        Origin: "http://localhost:3000",
+        Cookie: "access_token=stale-test-cookie",
+      },
+    });
+    assert.equal(localCsrfCheck.status, 403);
+    assert.equal((await localCsrfCheck.json()).message, "A valid CSRF token is required");
 
     const authPreflight = await fetch(`${baseUrl}/api/auth/register`, {
       method: "OPTIONS",
@@ -116,6 +139,7 @@ test("dashboard API accepts valid Bearer JWTs and rejects expired JWTs without a
   const previousCountDocuments = Lead.countDocuments;
   const previousAggregate = Lead.aggregate;
   const previousFollowUpCountDocuments = FollowUp.countDocuments;
+  const previousCompanyFindOne = Company.findOne;
   delete process.env.API_KEY;
 
   User.findById = async () => ({
@@ -128,6 +152,7 @@ test("dashboard API accepts valid Bearer JWTs and rejects expired JWTs without a
   Lead.countDocuments = async () => 0;
   Lead.aggregate = async () => [];
   FollowUp.countDocuments = async () => 0;
+  Company.findOne = () => ({ select: async () => ({ _id: "000000000000000000000101" }) });
 
   const server = app.listen(0);
   try {
@@ -155,6 +180,7 @@ test("dashboard API accepts valid Bearer JWTs and rejects expired JWTs without a
     Lead.countDocuments = previousCountDocuments;
     Lead.aggregate = previousAggregate;
     FollowUp.countDocuments = previousFollowUpCountDocuments;
+    Company.findOne = previousCompanyFindOne;
     if (previousApiKey === undefined) delete process.env.API_KEY;
     else process.env.API_KEY = previousApiKey;
   }

@@ -21,6 +21,8 @@ const Conversation = require("../models/Conversation");
 const User = require("../models/User");
 const Company = require("../models/Company");
 const AuthSession = require("../models/AuthSession");
+const CompanyRegistration = require("../models/CompanyRegistration");
+const { createSuperAdmin } = require("../scripts/bootstrapSuperAdmin");
 
 let server;
 let baseUrl;
@@ -38,6 +40,7 @@ const testUserEmails = [
   "integration@dealpulse-test.invalid",
   "browser-flow@dealpulse-test.invalid",
   "e2e@dealpulse-test.invalid",
+  "integration-platform@dealpulse-test.invalid",
 ];
 
 const clearTestFixtures = async () => {
@@ -52,6 +55,7 @@ const clearTestFixtures = async () => {
     ],
   });
   await Promise.all([
+    CompanyRegistration.deleteMany({ ownerEmail: { $in: testUserEmails } }),
     FollowUp.deleteMany({
       $or: [
         { lead: { $in: testLeads.map((lead) => lead._id) } },
@@ -536,15 +540,43 @@ test("Twilio webhook stores customer messages, handles duplicates and updates de
 });
 
 test("authentication, protected customer CRUD, and lead intelligence work", async () => {
-  const registered = await http("/api/auth/register", {
+  const registration = await http("/api/auth/company-register", {
     method: "POST",
     body: JSON.stringify({
       name: "Integration Admin",
+      companyName: "Integration Admin Workspace",
       email: "integration@dealpulse-test.invalid",
+      businessEmail: "integration-business@dealpulse-test.invalid",
       password: "integration-password",
+      industry: "Software",
+      country: "United States",
     }),
   });
-  assert.equal(registered.status, 201);
+  assert.equal(registration.status, 202);
+  assert.equal(registration.body.data.status, "pending");
+  assert.equal(await Company.exists({ businessEmail: "integration-business@dealpulse-test.invalid" }), null);
+
+  const platformAdmin = await createSuperAdmin({
+    name: "Integration Platform",
+    email: "integration-platform@dealpulse-test.invalid",
+    password: "Platform-integration-password-123!",
+  });
+  const platformToken = jwt.sign(
+    { sub: String(platformAdmin._id), sessionVersion: platformAdmin.sessionVersion || 0 },
+    process.env.JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+  const approval = await http(`/api/platform/company-registrations/${registration.body.data.id}/approve`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${platformToken}` },
+    body: JSON.stringify({}),
+  });
+  assert.equal(approval.status, 200);
+  assert.ok(approval.body.data.companyId);
+  const savedRegistration = await CompanyRegistration.findById(registration.body.data.id).select("+passwordHash");
+  assert.equal(savedRegistration.status, "approved");
+  assert.equal(savedRegistration.passwordHash, undefined);
+
   const loggedIn = await http("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({

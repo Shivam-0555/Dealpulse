@@ -12,6 +12,7 @@ const roleLabels = {
   sales_manager: 'Sales Manager',
   agent: 'Sales Executive',
   sales_executive: 'Sales Executive',
+  normal_user: 'Normal User',
 }
 const getRoleLabel = (role) => roleLabels[role] || role || 'Sales Executive'
 
@@ -40,6 +41,7 @@ let refreshRequest
 const authPathsWithoutRefresh = [
   '/auth/login',
   '/auth/register',
+  '/auth/company-register',
   '/auth/forgot-password',
   '/auth/reset-password',
   '/auth/refresh',
@@ -138,12 +140,39 @@ const Icon = ({ name }) => {
 function Login({ onAuthenticated, sessionMessage }) {
   const resetToken = new URLSearchParams(window.location.search).get('resetToken')
   const inviteToken = new URLSearchParams(window.location.search).get('inviteToken')
-  const [mode, setMode] = useState(resetToken ? 'reset' : inviteToken ? 'invite' : 'login')
-  const [form, setForm] = useState({ name: '', companyName: '', email: '', password: '' })
+  const initialMode = resetToken
+    ? 'reset'
+    : inviteToken
+      ? 'invite'
+      : window.location.pathname === '/company-register'
+        ? 'company-register'
+        : window.location.pathname === '/register'
+          ? 'register'
+          : 'login'
+  const [mode, setMode] = useState(initialMode)
+  const [form, setForm] = useState({
+    name: '',
+    companyName: '',
+    email: '',
+    businessEmail: '',
+    password: '',
+    industry: '',
+    website: '',
+    phone: '',
+    country: '',
+  })
   const [error, setError] = useState(sessionMessage || '')
   const [busy, setBusy] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [success, setSuccess] = useState('')
+  const [pendingCompanyName, setPendingCompanyName] = useState('')
+  const switchMode = (nextMode, path) => {
+    window.history.pushState({}, '', path)
+    setMode(nextMode)
+    setError('')
+    setSuccess('')
+    setShowPassword(false)
+  }
   const submit = async (event) => {
     event.preventDefault()
     setBusy(true); setError(''); setSuccess('')
@@ -165,8 +194,32 @@ function Login({ onAuthenticated, sessionMessage }) {
         setMode('login')
         setForm({ ...form, name: '', password: '' })
         setSuccess('Invitation accepted. Sign in to your workspace.')
+      } else if (mode === 'company-register') {
+        const response = await api('/auth/company-register', {
+          method: 'POST',
+          body: JSON.stringify(form),
+        })
+        setPendingCompanyName(response.data.companyName)
+        setMode('company-pending')
+        setForm({
+          name: '',
+          companyName: '',
+          email: '',
+          businessEmail: '',
+          password: '',
+          industry: '',
+          website: '',
+          phone: '',
+          country: '',
+        })
       } else {
-        const response = await api(`/auth/${mode}`, { method: 'POST', body: JSON.stringify(form) })
+        const response = await api(mode === 'register' ? '/auth/register' : '/auth/login', {
+          method: 'POST',
+          body: JSON.stringify(mode === 'register'
+            ? { name: form.name, email: form.email, password: form.password }
+            : { email: form.email, password: form.password }),
+        })
+        window.history.replaceState({}, '', '/')
         saveAuthSession(response.data.token, response.data.user)
         onAuthenticated(response.data.user)
       }
@@ -188,15 +241,31 @@ function Login({ onAuthenticated, sessionMessage }) {
         <div className="login-brand-footer"><span>LESS CHASING. MORE CLOSING.</span><span>MADE FOR PEOPLE, NOT PIPELINES.</span></div>
       </section>
       <section className="login-side">
-        <form className="login-card" onSubmit={submit}>
-          <div className="login-form-heading">
-            <p className="eyebrow">{mode === 'login' ? 'YOUR WORKSPACE' : mode === 'forgot' ? 'ACCOUNT RECOVERY' : mode === 'reset' ? 'PASSWORD RESET' : mode === 'invite' ? 'TEAM INVITATION' : 'A FRESH START'}</p>
-            <h2>{mode === 'login' ? 'Welcome back.' : mode === 'forgot' ? 'Reset your password.' : mode === 'reset' ? 'Choose a new password.' : mode === 'invite' ? 'Join your team.' : "Let's get you set up."}</h2>
-            <p>{mode === 'login' ? 'Pick up right where your team left off.' : mode === 'forgot' ? 'Enter your email and we’ll send reset instructions if the account exists.' : mode === 'reset' ? 'Use at least 8 characters for your new password.' : mode === 'invite' ? 'Create your account to accept the workspace invitation.' : 'Create your account and bring your sales work together.'}</p>
+        {mode === 'company-pending'
+          ? <div className="login-card company-pending-card">
+            <div className="login-form-heading">
+              <p className="eyebrow">APPLICATION SUBMITTED</p>
+              <h2>Awaiting approval.</h2>
+              <p><strong>{pendingCompanyName}</strong> is pending review by the HeadPlus platform team. A workspace and Company Admin access will be created only after approval.</p>
+            </div>
+            <button type="button" className="login-submit" onClick={() => { window.history.replaceState({}, '', '/'); setMode('login'); setSuccess('') }}>Return to sign in<span aria-hidden="true">→</span></button>
           </div>
-          {(mode === 'register' || mode === 'invite') && <label className="login-field">Full name<input autoComplete="name" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
-          {mode === 'register' && <label className="login-field">Company name<input autoComplete="organization" required value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} placeholder="Your company" /></label>}
-          {mode !== 'reset' && <label className="login-field">Email address
+          : <form className={`login-card ${mode === 'company-register' ? 'company-registration-card' : ''}`} onSubmit={submit}>
+          <div className="login-form-heading">
+            <p className="eyebrow">{mode === 'login' ? 'YOUR WORKSPACE' : mode === 'forgot' ? 'ACCOUNT RECOVERY' : mode === 'reset' ? 'PASSWORD RESET' : mode === 'invite' ? 'TEAM INVITATION' : mode === 'company-register' ? 'COMPANY APPLICATION' : 'PERSONAL ACCOUNT'}</p>
+            <h2>{mode === 'login' ? 'Welcome back.' : mode === 'forgot' ? 'Reset your password.' : mode === 'reset' ? 'Choose a new password.' : mode === 'invite' ? 'Join your team.' : mode === 'company-register' ? 'Request a company workspace.' : "Let's get you set up."}</h2>
+            <p>{mode === 'login' ? 'Pick up right where your team left off.' : mode === 'forgot' ? 'Enter your email and we’ll send reset instructions if the account exists.' : mode === 'reset' ? 'Use at least 8 characters for your new password.' : mode === 'invite' ? 'Create your account to accept the workspace invitation.' : mode === 'company-register' ? 'Company workspaces are activated after platform review.' : 'Create an account to discover approved company workspaces.'}</p>
+          </div>
+          {(mode === 'register' || mode === 'company-register' || mode === 'invite') && <label className="login-field">Full name<input autoComplete="name" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
+          {mode === 'company-register' && <>
+            <label className="login-field">Company name<input autoComplete="organization" required value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} placeholder="Your company" /></label>
+            <label className="login-field">Business email<input required type="email" value={form.businessEmail} onChange={(event) => setForm({ ...form, businessEmail: event.target.value })} placeholder="contact@company.com" /></label>
+            <label className="login-field">Industry<input required value={form.industry} onChange={(event) => setForm({ ...form, industry: event.target.value })} placeholder="e.g. Professional services" /></label>
+            <label className="login-field">Country<input required autoComplete="country-name" value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} placeholder="Country" /></label>
+            <label className="login-field">Website (optional)<input type="url" value={form.website} onChange={(event) => setForm({ ...form, website: event.target.value })} placeholder="https://company.com" /></label>
+            <label className="login-field">Business phone (optional)<input type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+1 555 0100" /></label>
+          </>}
+          {mode !== 'reset' && mode !== 'invite' && <label className="login-field">Email address
 <input autoComplete="email" required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>}
           {mode !== 'forgot' && <label className="login-field">Password
             <span className="login-password-wrap">
@@ -206,15 +275,14 @@ function Login({ onAuthenticated, sessionMessage }) {
           </label>}
           {error && <div className="login-error" role="alert">{error}</div>}
           {success && <div className="login-success" role="status">{success}</div>}
-          <button className="login-submit" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in to Dealpulse' : mode === 'forgot' ? 'Send reset instructions' : mode === 'reset' ? 'Reset password' : mode === 'invite' ? 'Accept invitation' : 'Create your account'}<span aria-hidden="true">→</span></button>
+          <button className="login-submit" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in to HeadPlus' : mode === 'forgot' ? 'Send reset instructions' : mode === 'reset' ? 'Reset password' : mode === 'invite' ? 'Accept invitation' : mode === 'company-register' ? 'Submit company request' : 'Create user account'}<span aria-hidden="true">→</span></button>
           <div className="login-switch">
             {mode === 'login' && <button type="button" className="link-button" onClick={() => { setMode('forgot'); setError(''); setSuccess(''); setShowPassword(false) }}>Forgot password?</button>}
-            <span>{mode === 'login' ? 'New to Dealpulse?' : mode === 'forgot' || mode === 'reset' ? 'Remembered your password?' : 'Already have an account?'}</span>
-            <button type="button" className="link-button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setSuccess(''); setShowPassword(false) }}>
-              {mode === 'login' ? 'Create an account' : 'Sign in'}
-            </button>
+            {mode === 'login'
+              ? <><span>New to HeadPlus?</span><button type="button" className="link-button" onClick={() => switchMode('register', '/register')}>Create a user account</button><button type="button" className="link-button" onClick={() => switchMode('company-register', '/company-register')}>Register a company</button></>
+              : <><span>{mode === 'forgot' || mode === 'reset' ? 'Remembered your password?' : 'Already have an account?'}</span><button type="button" className="link-button" onClick={() => switchMode('login', '/')}>Sign in</button>{mode === 'register' && <button type="button" className="link-button" onClick={() => switchMode('company-register', '/company-register')}>Register a company</button>}</>}
           </div>
-        </form>
+        </form>}
         <div className="login-side-footer"><span className="login-secure-mark">✓</span> Your workspace, your team, your next big win.</div>
       </section>
     </div>
@@ -231,7 +299,7 @@ function Sidebar({ active, onChange, user, onLogout }) {
     ['follow-ups', 'Follow-ups', 'calendar'],
     ['intelligence', 'AI Intelligence', 'spark'],
   ]
-  if (['admin', 'company_admin'].includes(user?.role)) {
+  if (['admin', 'company_admin', 'manager', 'sales_manager'].includes(user?.role)) {
     nav.push(['team', 'Team Management', 'users'])
   }
   nav.push(['profile', 'Settings', 'settings'])
@@ -1203,6 +1271,7 @@ function AnalyticsPage({ active }) {
 
 function TeamPage({ user, notify, active }) {
   const [data, setData] = useState({ members: [], invitations: [] })
+  const [membershipRequests, setMembershipRequests] = useState([])
   const [company, setCompany] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -1210,6 +1279,7 @@ function TeamPage({ user, notify, active }) {
   const [inviteOpen, setInviteOpen] = useState(false)
   const [invite, setInvite] = useState({ email: '', role: 'sales_executive', managerId: '' })
   const canManage = ['admin', 'company_admin'].includes(user?.role)
+  const canInvite = canManage || ['manager', 'sales_manager'].includes(user?.role)
   const managers = data.members.filter((member) =>
     ['manager', 'sales_manager'].includes(member.role) && member.active !== false
   )
@@ -1217,15 +1287,20 @@ function TeamPage({ user, notify, active }) {
   const load = useCallback(() => {
     if (!active) return
     setLoading(true)
-    Promise.all([api('/team'), api('/team/company')])
-      .then(([team, companyResponse]) => {
+    Promise.all([
+      api('/team'),
+      canManage ? api('/team/company') : Promise.resolve({ data: { name: 'My team' } }),
+      canManage ? api('/team/membership-requests?status=pending') : Promise.resolve({ data: [] }),
+    ])
+      .then(([team, companyResponse, requestResponse]) => {
         setData(team.data)
         setCompany(companyResponse.data)
+        setMembershipRequests(requestResponse.data)
         setError('')
       })
       .catch((requestError) => setError(requestError.message))
       .finally(() => setLoading(false))
-  }, [active])
+  }, [active, canManage])
   useEffect(() => { load() }, [load])
 
   const submitInvite = async (event) => {
@@ -1252,10 +1327,29 @@ function TeamPage({ user, notify, active }) {
     try { await api(`/team/members/${id}`, { method: 'PUT', body: JSON.stringify(updates) }); notify('Team member updated'); load() }
     catch (requestError) { setError(requestError.message) }
   }
-  if (!canManage) return <div className="page"><PageError message="Only Company Admins can manage the team." /></div>
+  const approveMembership = async (request, role) => {
+    if (!window.confirm(`Approve ${request.userId.name} as ${getRoleLabel(role)}?`)) return
+    try {
+      const response = await api(`/team/membership-requests/${request._id}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ role }),
+      })
+      notify(response.message)
+      load()
+    } catch (requestError) { setError(requestError.message) }
+  }
+  const rejectMembership = async (request) => {
+    if (!window.confirm(`Reject ${request.userId.name}'s request to join this workspace?`)) return
+    try {
+      await api(`/team/membership-requests/${request._id}/reject`, { method: 'POST', body: JSON.stringify({}) })
+      notify('Membership request rejected')
+      load()
+    } catch (requestError) { setError(requestError.message) }
+  }
+  if (!canInvite) return <div className="page"><PageError message="Team access is not available for this account." /></div>
   return (
     <div className="page">
-      <PageHeader eyebrow={company?.name || 'Workspace'} title="Team Management" action="Invite employee" onAction={() => setInviteOpen(true)} />
+      <PageHeader eyebrow={company?.name || 'Workspace'} title="Team Management" action={canInvite ? 'Invite employee' : undefined} onAction={() => setInviteOpen(true)} />
       {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
       <section className="panel team-panel">
         <PanelHeader title="Team members" subtitle={`${data.members.length} employee${data.members.length === 1 ? '' : 's'}`} />
@@ -1266,22 +1360,37 @@ function TeamPage({ user, notify, active }) {
             <article className="team-row" key={member._id}>
               <div className="team-avatar">{(member.name || member.email || '?').slice(0, 1).toUpperCase()}</div>
               <div className="team-member"><strong>{member.name}</strong><span>{member.email}{member.managerId ? ` · Reports to ${data.members.find((manager) => String(manager._id) === String(member.managerId))?.name || 'Manager'}` : ''}</span></div>
-              <select aria-label={`Role for ${member.name}`} value={member.role} disabled={String(member._id) === String(user.id)} onChange={(event) => updateMember(member._id, { role: event.target.value })}>
+              {canManage && <select aria-label={`Role for ${member.name}`} value={member.role} disabled={String(member._id) === String(user.id)} onChange={(event) => updateMember(member._id, { role: event.target.value })}>
                 <option value="admin">Company Admin</option>
                 <option value="manager">Sales Manager</option>
                 <option value="agent">Sales Executive</option>
-              </select>
-              <select aria-label={`Manager for ${member.name}`} value={member.managerId || ''} disabled={String(member._id) === String(user.id)} onChange={(event) => updateMember(member._id, { managerId: event.target.value || null })}>
+              </select>}
+              {canManage && <select aria-label={`Manager for ${member.name}`} value={member.managerId || ''} disabled={String(member._id) === String(user.id)} onChange={(event) => updateMember(member._id, { managerId: event.target.value || null })}>
                 <option value="">No manager</option>
                 {managers.filter((manager) => String(manager._id) !== String(member._id)).map((manager) => <option key={manager._id} value={manager._id}>{manager.name || manager.email}</option>)}
-              </select>
-              <button className={member.active === false ? 'secondary-button' : 'danger-button'} type="button" disabled={String(member._id) === String(user.id)} onClick={() => updateMember(member._id, { active: member.active === false })}>
+              </select>}
+              {canManage && <button className={member.active === false ? 'secondary-button' : 'danger-button'} type="button" disabled={String(member._id) === String(user.id)} onClick={() => updateMember(member._id, { active: member.active === false })}>
                 {member.active === false ? 'Activate' : 'Deactivate'}
-              </button>
+              </button>}
             </article>
           ))}
           </div>}
       </section>
+      {canManage && <section className="panel team-panel">
+        <PanelHeader title="Membership requests" subtitle={`${membershipRequests.length} awaiting review`} />
+        {loading
+          ? <LoadingState label="Loading membership requests" />
+          : membershipRequests.length === 0
+            ? <div className="empty-state"><strong>No pending membership requests</strong><p>New applicants will appear here for review.</p></div>
+            : <div className="membership-history">{membershipRequests.map((request) => <article key={request._id}>
+              <div><strong>{request.userId?.name || 'Applicant'}</strong><span>{request.userId?.email} · Applied {new Date(request.createdAt).toLocaleDateString()}</span></div>
+              <div className="membership-actions">
+                <button type="button" className="secondary-button" onClick={() => rejectMembership(request)}>Reject</button>
+                <button type="button" className="secondary-button" onClick={() => approveMembership(request, 'sales_manager')}>Approve as Manager</button>
+                <button type="button" className="primary-button" onClick={() => approveMembership(request, 'sales_executive')}>Approve as Employee</button>
+              </div>
+            </article>)}</div>}
+      </section>}
       <section className="panel team-panel">
         <PanelHeader title="Pending invitations" subtitle={`${data.invitations.length} pending`} />
         {loading
@@ -1301,8 +1410,8 @@ function TeamPage({ user, notify, active }) {
         <form className="modal-card" onSubmit={submitInvite}>
           <PanelHeader title="Invite employee" subtitle="Add a teammate to this workspace" />
           <label className="login-field">Email address<input type="email" required value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} placeholder="employee@company.com" /></label>
-          <label className="login-field">Role<select value={invite.role} onChange={(event) => setInvite({ ...invite, role: event.target.value, managerId: event.target.value === 'company_admin' ? '' : invite.managerId })}><option value="sales_executive">Sales Executive</option><option value="sales_manager">Sales Manager</option><option value="company_admin">Company Admin</option></select></label>
-          {invite.role !== 'company_admin' && <label className="login-field">Reports to<select value={invite.managerId} onChange={(event) => setInvite({ ...invite, managerId: event.target.value })}><option value="">No manager</option>{managers.map((manager) => <option key={manager._id} value={manager._id}>{manager.name || manager.email}</option>)}</select></label>}
+          {canManage && <label className="login-field">Role<select value={invite.role} onChange={(event) => setInvite({ ...invite, role: event.target.value, managerId: event.target.value === 'company_admin' ? '' : invite.managerId })}><option value="sales_executive">Sales Executive</option><option value="sales_manager">Sales Manager</option><option value="company_admin">Company Admin</option></select></label>}
+          {canManage && invite.role !== 'company_admin' && <label className="login-field">Reports to<select value={invite.managerId} onChange={(event) => setInvite({ ...invite, managerId: event.target.value })}><option value="">No manager</option>{managers.map((manager) => <option key={manager._id} value={manager._id}>{manager.name || manager.email}</option>)}</select></label>}
           <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setInviteOpen(false)}>Cancel</button><button type="submit" className="primary-button" disabled={busy}>{busy ? 'Creating...' : 'Send invitation'}</button></div>
         </form>
       </div>}
@@ -1312,7 +1421,7 @@ function TeamPage({ user, notify, active }) {
 
 function SettingsPage({ user, notify, active }) {
   const [profile, setProfile] = useState({ name: user?.name || '' })
-  const [company, setCompany] = useState({ name: '' })
+  const [company, setCompany] = useState({ name: '', businessEmail: '', industry: '', website: '', phone: '', country: '' })
   const [companyLoading, setCompanyLoading] = useState(false)
   const [companySaving, setCompanySaving] = useState(false)
   const [companyError, setCompanyError] = useState('')
@@ -1356,7 +1465,14 @@ function SettingsPage({ user, notify, active }) {
       setCompanyError('')
       api('/team/company')
         .then((response) => {
-          if (!cancelled) setCompany({ name: response.data.name || '' })
+          if (!cancelled) setCompany({
+            name: response.data.name || '',
+            businessEmail: response.data.businessEmail || '',
+            industry: response.data.industry || '',
+            website: response.data.website || '',
+            phone: response.data.phone || '',
+            country: response.data.country || '',
+          })
         })
         .catch((requestError) => {
           if (!cancelled) setCompanyError(requestError.message)
@@ -1386,9 +1502,12 @@ function SettingsPage({ user, notify, active }) {
     event.preventDefault()
     setCompanySaving(true)
     try {
-      await api('/team/company', { method: 'PUT', body: JSON.stringify(company) })
+      const updates = { ...company }
+      if (!updates.businessEmail) delete updates.businessEmail
+      const response = await api('/team/company', { method: 'PUT', body: JSON.stringify(updates) })
+      setCompany((current) => ({ ...current, ...response.data }))
       notify('Company settings updated')
-    } catch (requestError) { setError(requestError.message) }
+    } catch (requestError) { setCompanyError(requestError.message) }
     finally { setCompanySaving(false) }
   }
   const submitTelegramIntegration = async (event) => {
@@ -1475,7 +1594,12 @@ function SettingsPage({ user, notify, active }) {
           {companyError
             ? <div className="integration-status-error" role="alert">{companyError}<button type="button" className="secondary-button" onClick={() => setCompanyReload((value) => value + 1)}>Retry</button></div>
             : <form className="settings-form" onSubmit={submitCompany}>
-              <label>Company name<input required value={company.name} disabled={companyLoading} onChange={(event) => setCompany({ name: event.target.value })} /></label>
+              <label>Company name<input required value={company.name} disabled={companyLoading} onChange={(event) => setCompany({ ...company, name: event.target.value })} /></label>
+              <label>Business email<input type="email" value={company.businessEmail} disabled={companyLoading} onChange={(event) => setCompany({ ...company, businessEmail: event.target.value })} /></label>
+              <label>Industry<input value={company.industry} disabled={companyLoading} onChange={(event) => setCompany({ ...company, industry: event.target.value })} /></label>
+              <label>Website<input type="url" value={company.website} disabled={companyLoading} onChange={(event) => setCompany({ ...company, website: event.target.value })} /></label>
+              <label>Business phone<input type="tel" value={company.phone} disabled={companyLoading} onChange={(event) => setCompany({ ...company, phone: event.target.value })} /></label>
+              <label>Country<input value={company.country} disabled={companyLoading} onChange={(event) => setCompany({ ...company, country: event.target.value })} /></label>
               {error && <div className="inline-error" role="alert">{error}</div>}
               <button className="primary-button" type="submit" disabled={companyLoading || companySaving}>{companySaving ? 'Saving...' : 'Save company'}</button>
             </form>}
@@ -1571,48 +1695,236 @@ function ProfilePage({ user, notify, active }) {
   return <SettingsPage user={user} notify={notify} active={active} />
 }
 
-function SuperAdminDashboard({ user, onLogout }) {
-  const [overview, setOverview] = useState(null)
+function DirectoryDashboard({ user, onLogout, onAuthenticated, notify }) {
+  const [companies, setCompanies] = useState([])
+  const [requests, setRequests] = useState([])
+  const [search, setSearch] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  const load = useCallback(() => {
+  const [busyCompanyId, setBusyCompanyId] = useState('')
+  const load = useCallback(async () => {
     setLoading(true)
     setError('')
-    api('/platform/overview')
-      .then((response) => setOverview(response.data))
-      .catch((requestError) => setError(requestError.message))
-      .finally(() => setLoading(false))
-  }, [])
+    try {
+      const requestResponse = await api('/directory/requests')
+      setRequests(requestResponse.data)
+      if (requestResponse.data.some((request) => request.status === 'approved')) {
+        const current = await api('/auth/me')
+        if (current.data.role !== 'normal_user' && current.data.companyId) {
+          saveAuthUser(current.data)
+          onAuthenticated(current.data)
+          return
+        }
+      }
+      const companyResponse = await api(`/directory/companies?search=${encodeURIComponent(search)}`)
+      setCompanies(companyResponse.data)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [onAuthenticated, search])
   useEffect(() => { load() }, [load])
+
+  const requestMembership = async (companyId) => {
+    setBusyCompanyId(companyId)
+    try {
+      const response = await api(`/directory/companies/${companyId}/join`, { method: 'POST', body: JSON.stringify({}) })
+      notify(response.message)
+      await load()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusyCompanyId('')
+    }
+  }
+  const requestByCompany = new Map(requests.slice().reverse().map((request) => [
+    String(request.companyId?._id || request.companyId),
+    request,
+  ]))
+
+  return (
+    <div className="directory-shell">
+      <header className="directory-header">
+        <div><p className="eyebrow">HEADPLUS</p><h1>Company directory</h1></div>
+        <div className="directory-user"><span>{user.name}</span><button type="button" className="secondary-button" onClick={onLogout}>Sign out</button></div>
+      </header>
+      <main className="directory-content">
+        <section className="directory-intro">
+          <p className="eyebrow">FIND YOUR WORKSPACE</p>
+          <h2>Choose the company you work with.</h2>
+          <p>Request membership to an approved workspace. You won’t see company data until its administrator approves your request.</p>
+        </section>
+        <section className="panel directory-panel">
+          <div className="directory-toolbar">
+            <label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search approved companies" /></label>
+            <button type="button" className="secondary-button" onClick={load} disabled={loading}>Refresh</button>
+          </div>
+          {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
+          {loading
+            ? <LoadingState label="Loading approved companies" />
+            : companies.length === 0
+              ? <div className="empty-state"><strong>No approved companies found</strong><p>Try a different search, or check back later.</p></div>
+              : <div className="directory-grid">
+                {companies.map((company) => {
+                  const request = requestByCompany.get(String(company._id))
+                  return <article className="directory-company" key={company._id}>
+                    <div className="directory-company-heading"><span className="mini-avatar">{company.name?.charAt(0) || 'C'}</span><div><h3>{company.name}</h3><span>{company.industry || 'Company workspace'}{company.country ? ` · ${company.country}` : ''}</span></div></div>
+                    {company.website && <a href={company.website} target="_blank" rel="noreferrer">{company.website}</a>}
+                    <div className="directory-company-footer">
+                      {request
+                        ? <span className={`membership-status ${request.status}`}>{request.status === 'pending' ? 'Pending' : request.status === 'approved' ? 'Approved' : 'Rejected'}</span>
+                        : <span className="membership-status">No request</span>}
+                      {request?.status === 'pending'
+                        ? <button type="button" className="secondary-button" disabled>Request pending</button>
+                        : <button type="button" className="primary-button" disabled={busyCompanyId === String(company._id)} onClick={() => requestMembership(String(company._id))}>{busyCompanyId === String(company._id) ? 'Submitting...' : request?.status === 'rejected' ? 'Request again' : 'Request to join'}</button>}
+                    </div>
+                  </article>
+                })}
+              </div>}
+        </section>
+        {requests.length > 0 && <section className="panel directory-panel">
+          <PanelHeader title="Your membership requests" subtitle="Status updates from company administrators" />
+          <div className="membership-history">{requests.map((request) => <article key={request._id}>
+            <div><strong>{request.companyId?.name || 'Company workspace'}</strong><span>Submitted {new Date(request.createdAt).toLocaleDateString()}</span></div>
+            <span className={`membership-status ${request.status}`}>{request.status.charAt(0).toUpperCase() + request.status.slice(1)}</span>
+            {request.reviewNote && <p>{request.reviewNote}</p>}
+          </article>)}</div>
+        </section>}
+      </main>
+    </div>
+  )
+}
+
+function SuperAdminDashboard({ user, onLogout, notify }) {
+  const [overview, setOverview] = useState(null)
+  const [registrations, setRegistrations] = useState([])
+  const [companies, setCompanies] = useState([])
+  const [view, setView] = useState('requests')
+  const [requestStatus, setRequestStatus] = useState('pending')
+  const [companyStatus, setCompanyStatus] = useState('all')
+  const [search, setSearch] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busyId, setBusyId] = useState('')
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [overviewResponse, requestResponse, companyResponse] = await Promise.all([
+        api('/platform/overview'),
+        api(`/platform/company-registrations?status=${view === 'requests' ? requestStatus : 'all'}&search=${encodeURIComponent(search)}`),
+        api(`/platform/companies?status=${companyStatus}&search=${encodeURIComponent(search)}`),
+      ])
+      setOverview(overviewResponse.data)
+      setRegistrations(requestResponse.data)
+      setCompanies(companyResponse.data)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [companyStatus, requestStatus, search, view])
+  useEffect(() => { load() }, [load])
+  const approveRegistration = async (registration) => {
+    if (!window.confirm(`Approve ${registration.companyName} and activate ${registration.ownerName} as Company Admin?`)) return
+    setBusyId(String(registration._id))
+    try {
+      const response = await api(`/platform/company-registrations/${registration._id}/approve`, { method: 'POST', body: JSON.stringify({}) })
+      notify(response.message)
+      await load()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusyId('')
+    }
+  }
+  const rejectRegistration = async (registration) => {
+    if (!window.confirm(`Reject the company application for ${registration.companyName}?`)) return
+    setBusyId(String(registration._id))
+    try {
+      const response = await api(`/platform/company-registrations/${registration._id}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Rejected by platform administrator.' }),
+      })
+      notify(response.message)
+      await load()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusyId('')
+    }
+  }
+  const toggleCompanyStatus = async (company) => {
+    const nextStatus = company.status === 'suspended' ? 'active' : 'suspended'
+    if (!window.confirm(`${nextStatus === 'suspended' ? 'Suspend' : 'Reactivate'} ${company.name}?`)) return
+    setBusyId(String(company._id))
+    try {
+      await api(`/platform/companies/${company._id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      })
+      notify(`Company ${nextStatus === 'suspended' ? 'suspended' : 'reactivated'}`)
+      await load()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusyId('')
+    }
+  }
   return (
     <div className="platform-shell">
       <header className="platform-header">
         <div><p className="eyebrow">HEADPLUS PLATFORM</p><h1>Super Admin</h1></div>
-        <div className="platform-user"><span>{user.name}</span><button className="secondary-button" onClick={onLogout}>Sign out</button></div>
+        <div className="platform-user"><span>{user.name}</span><button type="button" className="secondary-button" onClick={onLogout}>Sign out</button></div>
       </header>
       <main className="platform-content">
         {error && <div className="inline-error" role="alert">{error}<button type="button" className="secondary-button" onClick={load}>Retry</button></div>}
         {loading ? <LoadingState label="Loading platform overview" /> : overview && <>
           <section className="stats-grid">
             <StatCard label="Companies" value={overview.totals.companies} tone="purple" />
+            <StatCard label="Pending applications" value={overview.totals.pendingRegistrations} tone="orange" />
+            <StatCard label="Suspended" value={overview.totals.suspendedCompanies} tone="blue" />
             <StatCard label="Users" value={overview.totals.users} tone="blue" />
             <StatCard label="Leads" value={overview.totals.leads} tone="green" />
           </section>
           <section className="panel platform-companies">
-            <PanelHeader title="Company workspaces" subtitle="Platform-wide read-only overview" />
-            <div className="table-wrap">
-              <table><thead><tr><th>Company</th><th>Users</th><th>Leads</th><th>Customers</th><th>Conversations</th><th>Follow-ups</th></tr></thead>
-                <tbody>{overview.companies.map((company) => <tr key={company._id}>
-                  <td><strong>{company.name}</strong><small>{company.slug}</small></td>
-                  <td>{company.counts.users}</td>
-                  <td>{company.counts.leads}</td>
-                  <td>{company.counts.customers}</td>
-                  <td>{company.counts.conversations}</td>
-                  <td>{company.counts.followUps}</td>
-                </tr>)}</tbody>
-              </table>
+            <div className="platform-workspace-toolbar">
+              <div className="platform-tabs" role="tablist" aria-label="Platform management">
+                <button type="button" className={view === 'requests' ? 'active' : ''} onClick={() => setView('requests')}>Company applications</button>
+                <button type="button" className={view === 'companies' ? 'active' : ''} onClick={() => setView('companies')}>Companies</button>
+              </div>
+              <label className="search-box"><Icon name="search" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search companies or owners" /></label>
+              {view === 'requests'
+                ? <select aria-label="Application status" value={requestStatus} onChange={(event) => setRequestStatus(event.target.value)}><option value="pending">Pending</option><option value="all">Registration history</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select>
+                : <select aria-label="Company status" value={companyStatus} onChange={(event) => setCompanyStatus(event.target.value)}><option value="all">All companies</option><option value="active">Active</option><option value="suspended">Suspended</option></select>}
+              <button type="button" className="secondary-button" onClick={load}>Refresh</button>
             </div>
-            {overview.companies.length === 0 && <div className="empty-state"><strong>No company workspaces yet</strong><p>Registered workspaces will appear here.</p></div>}
+            {view === 'requests' ? (
+              registrations.length === 0
+                ? <div className="empty-state"><strong>No company applications found</strong><p>New registration requests will appear here.</p></div>
+                : <div className="registration-list">{registrations.map((registration) => (
+                  <article className="registration-card" key={registration._id}>
+                    <div className="registration-card-heading"><div><p className="eyebrow">{registration.status.toUpperCase()}</p><h2>{registration.companyName}</h2></div><span className={`membership-status ${registration.status}`}>{registration.status}</span></div>
+                    <div className="registration-details">
+                      <p><strong>Owner</strong>{registration.ownerName}</p><p><strong>Owner email</strong>{registration.ownerEmail}</p>
+                      <p><strong>Business email</strong>{registration.businessEmail}</p><p><strong>Industry</strong>{registration.industry}</p>
+                      <p><strong>Country</strong>{registration.country}</p><p><strong>Phone</strong>{registration.phone || '—'}</p>
+                      <p><strong>Website</strong>{registration.website || '—'}</p><p><strong>Submitted</strong>{new Date(registration.createdAt).toLocaleString()}</p>
+                      {registration.reviewNote && <p><strong>Review note</strong>{registration.reviewNote}</p>}
+                    </div>
+                    {registration.status === 'pending' && <div className="modal-actions"><button type="button" className="danger-button" disabled={busyId === String(registration._id)} onClick={() => rejectRegistration(registration)}>Reject</button><button type="button" className="primary-button" disabled={busyId === String(registration._id)} onClick={() => approveRegistration(registration)}>{busyId === String(registration._id) ? 'Processing...' : 'Approve company'}</button></div>}
+                  </article>
+                ))}</div>
+            ) : (
+              companies.length === 0
+                ? <div className="empty-state"><strong>No companies found</strong><p>Try changing the status filter or search.</p></div>
+                : <div className="table-wrap"><table><thead><tr><th>Company</th><th>Business email</th><th>Industry</th><th>Status</th><th>Registered</th><th>Action</th></tr></thead><tbody>{companies.map((company) => <tr key={company._id}>
+                  <td><strong>{company.name}</strong><small>{company.slug}</small></td><td>{company.businessEmail || '—'}</td><td>{company.industry || '—'}</td>
+                  <td><span className={`membership-status ${company.status === 'suspended' ? 'rejected' : 'approved'}`}>{company.status || 'active'}</span></td><td>{new Date(company.createdAt).toLocaleDateString()}</td>
+                  <td><button type="button" className={company.status === 'suspended' ? 'secondary-button' : 'danger-button'} disabled={busyId === String(company._id)} onClick={() => toggleCompanyStatus(company)}>{company.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button></td>
+                </tr>)}</tbody></table></div>
+            )}
           </section>
         </>}
       </main>
@@ -1683,7 +1995,9 @@ export default function App() {
   }
   if (!sessionReady) return <div className="login-page"><LoadingState label="Restoring session" /></div>
   if (!user || !tokenState) return <><Login sessionMessage={sessionMessage} onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setTokenState(true); setSessionMessage('') }} /><Toast message={toast} onClose={() => setToast('')} /></>
-  if (user.role === 'super_admin') return <SuperAdminDashboard user={user} onLogout={logout} />
+  if (user.role === 'super_admin') return <><SuperAdminDashboard user={user} onLogout={logout} notify={notify} /><Toast message={toast} onClose={() => setToast('')} /></>
+  if (user.role === 'normal_user') return <><DirectoryDashboard user={user} onLogout={logout} onAuthenticated={(updatedUser) => { setUser(updatedUser); setTokenState(true) }} notify={notify} /><Toast message={toast} onClose={() => setToast('')} /></>
+  if (!user.companyId) return <div className="directory-shell"><header className="directory-header"><div><p className="eyebrow">HEADPLUS</p><h1>Workspace access required</h1></div><button type="button" className="secondary-button" onClick={logout}>Sign out</button></header><main className="directory-content"><div className="empty-state"><strong>This account is not assigned to an active company workspace.</strong><p>Ask your workspace administrator for an invitation or request membership from a normal user account.</p></div></main></div>
   const pages = [
     ['dashboard', <Dashboard key="dashboard" onNavigate={navigate} active={active === 'dashboard'} />],
     ['leads', <LeadsPage key="leads" notify={notify} active={active === 'leads'} />],
